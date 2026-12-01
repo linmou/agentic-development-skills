@@ -49,6 +49,6 @@ Never write that a page load ran N full-table scans unless an observation shows 
 
 ## Coverage
 
-Missing TypeScript → `unavailable`. Parse errors or a file limit → `partial`. A descriptor that matches no call in the package → `partial`, listed in `omissions.unmatched_apis`. A failed or invalid descriptor → `failed`. Each makes the `data_access` category incomplete. Dynamic dispatch, wrappers outside the descriptors and unresolved imports hide reads; list them as gaps rather than reporting a clean scope.
+Missing TypeScript → `unavailable`. Parse errors or a file limit → `partial`. A descriptor that matches no call in the package → `partial`, listed in `omissions.unmatched_apis`. Non-test source in another language inside the scope (Python, Go, Ruby, Java, …) → `partial`, counted in `omissions.unanalyzed_languages`: this detector reads JS/TS only. A failed or invalid descriptor → `failed`. Each makes the `data_access` category incomplete. Dynamic dispatch, wrappers outside the descriptors and unresolved imports hide reads; list them as gaps rather than reporting a clean scope.
 
 For a pattern the descriptors cannot express, add a project-local detector under the child skill's `detectors/`, with positive and negative fixtures under its `fixtures/`.

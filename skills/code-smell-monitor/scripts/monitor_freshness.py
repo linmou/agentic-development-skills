@@ -155,7 +155,10 @@ def discover(repo: Path) -> dict[str, Any]:
     # fixtures) are not application code. Other code that happens to live under e.g. `skills/` stays in scope.
     every = list_files(repo)
     skill_folders = sorted({str(Path(item).parent) for item in every
-                            if Path(item).name == "SKILL.md" and str(Path(item).parent.parent) in SKILLS_DIRS})
+                            if Path(item).name == "SKILL.md"
+                            and any(str(parent) in SKILLS_DIRS for parent in Path(item).parents)})
+    skill_folders = [folder for folder in skill_folders
+                     if not any(folder.startswith(other + "/") for other in skill_folders)]
     files = [item for item in every if not any(item.startswith(folder + "/") for folder in skill_folders)]
     names = {item: Path(item).name for item in files}
     roots = sorted({rel((repo / item).parent, repo) for item, name in names.items() if name in MANIFESTS})
@@ -239,6 +242,7 @@ def discover(repo: Path) -> dict[str, Any]:
         "writable": os.access(repo, os.W_OK), "file_count": len(files), "packages": packages,
         "analyzer_configs": analyzers, "instruction_candidates": instructions,
         "decision_dir_candidates": decision_dirs, "governing_doc_candidates": sorted(set(instructions) | set(decision_files)),
+        "governing_doc_hashes": {item: sha((repo / item).read_bytes()) for item in sorted(set(instructions) | set(decision_files))},
         "skill_folders_excluded": skill_folders, "skills_dirs": skills_dirs,
         "proposed_skills_dir": proposed, "existing_children": children, "unsupported": unsupported,
         "unowned_sources": unowned_sources,
@@ -252,7 +256,8 @@ def discovery_digest(inventory: dict[str, Any]) -> dict[str, Any]:
         "package_roots": [package["root"] for package in inventory["packages"]],
         "stacks": {package["root"]: package["stacks"] for package in inventory["packages"]},
         "analyzer_configs": sorted(f"{item['path']}#{item['analyzer']}" for item in inventory["analyzer_configs"]),
-        "governing_docs": inventory.get("governing_doc_candidates", []),
+        "governing_docs": inventory.get("governing_doc_hashes", {}),
+        "unowned_sources": {kind: entry["dirs"] for kind, entry in inventory.get("unowned_sources", {}).items()},
     }
 
 
@@ -281,8 +286,12 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
             continue  # recorded by an older generator; compared after the next refresh
         added = sorted(set(after.get(key, [])) - set(before.get(key, [])))
         removed = sorted(set(before.get(key, [])) - set(after.get(key, [])))
-        if added or removed:
-            structure[key] = {"added": added, "removed": removed}
+        changed_docs = sorted(path for path in set(after.get(key, [])) & set(before.get(key, []))
+                              if isinstance(before[key], dict) and before[key][path] != after[key][path])
+        if added or removed or changed_docs:
+            structure[key] = {"added": added, "removed": removed, **({"modified": changed_docs} if changed_docs else {})}
+    if "unowned_sources" in before and before["unowned_sources"] != after.get("unowned_sources"):
+        structure["unowned_sources"] = {"before": before["unowned_sources"], "after": after.get("unowned_sources")}
     stacks = {root: stack for root, stack in after.get("stacks", {}).items() if before.get("stacks", {}).get(root, stack) != stack}
     if stacks:
         structure["stacks"] = stacks
@@ -292,6 +301,8 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
         affected |= {"analyzers", "coverage"}
     if "governing_docs" in structure:
         affected |= {"constraints"}
+    if "unowned_sources" in structure:
+        affected |= {"coverage"}
     _, body = read_frontmatter((child / "SKILL.md").read_text()) if (child / "SKILL.md").is_file() else ({}, "")
     recorded = provenance.get("blocks", {})
     edited = sorted(match.group(1) for match in MANAGED_RE.finditer(body)

@@ -17,7 +17,30 @@ const ITERATORS = new Set(['map', 'forEach', 'flatMap', 'reduce', 'filter', 'som
 const PAGINATE = new Set(['slice', 'splice']);
 const CLIENT_FILTER = new Set(['filter', 'find', 'findIndex', 'some', 'every']);
 const RETRY = /\b(attempts?|retr(y|ies)|tries)\b/i;
-const TEST_FILE = /(^|\/)(__tests__|__mocks__|test-support|tests?)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
+const TEST_FILE = /(^|\/)(__tests__|__mocks__|test-support|tests?)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$/;
+// Source in other languages can hold data access this JS/TS detector never sees; it is reported, not ignored.
+const OTHER_LANGUAGES = { '.py': 'python', '.go': 'go', '.rb': 'ruby', '.java': 'java', '.kt': 'kotlin', '.php': 'php',
+  '.cs': 'csharp', '.rs': 'rust', '.swift': 'swift', '.scala': 'scala' };
+const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.code-smell-monitor', 'vendor', '__pycache__', '.venv', 'venv']);
+
+function unanalyzedSources(repo, scope, includeTests) {
+  const counts = {};
+  const visit = full => {
+    let stat;
+    try { stat = fs.lstatSync(full); } catch (_) { return; }
+    if (stat.isSymbolicLink()) return;
+    if (stat.isDirectory()) {
+      if (SKIP_DIRS.has(path.basename(full)) || (path.basename(full).startsWith('.') && full !== repo)) return;
+      for (const name of fs.readdirSync(full)) visit(path.join(full, name));
+      return;
+    }
+    const language = OTHER_LANGUAGES[path.extname(full)];
+    const rel = path.relative(repo, full).split(path.sep).join('/');
+    if (language && (includeTests || !TEST_FILE.test(rel))) counts[language] = (counts[language] || 0) + 1;
+  };
+  for (const entry of scope || ['.']) visit(path.resolve(repo, entry));
+  return counts;
+}
 
 function argsOf(argv) {
   const opts = { repo: '.', scopeFile: null, out: null, queryApis: null, maxFiles: 6000, includeTests: false };
@@ -76,6 +99,7 @@ function inScope(rel, scope) {
 }
 
 function analyze(ts, repo, filenames, { apis = DEFAULT_APIS, observations = [], scope = null, omitted = [], includeTests = false } = {}) {
+  const unanalyzed = unanalyzedSources(repo, scope, includeTests);
   const rel = file => path.relative(repo, file).split(path.sep).join('/');
   const options = { allowJs: true, checkJs: false, noEmit: true, skipLibCheck: true, jsx: ts.JsxEmit.React,
     target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, moduleResolution: ts.ModuleResolutionKind.NodeJs };
@@ -323,9 +347,10 @@ function analyze(ts, repo, filenames, { apis = DEFAULT_APIS, observations = [], 
   const unmatched = apis.map(api => api.name).filter(name => !matchedApis.has(name));
   findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.type.localeCompare(b.type));
   return {
-    status: parseErrors.length || omitted.length || unmatched.length ? 'partial' : 'covered', detector: 'data-access',
+    status: parseErrors.length || omitted.length || unmatched.length || Object.keys(unanalyzed).length ? 'partial' : 'covered',
+    detector: 'data-access',
     apis: apis.map(api => api.name), scanned_files: own.length, findings,
-    omissions: { file_limit: omitted.length, parse_errors: parseErrors, unmatched_apis: unmatched },
+    omissions: { file_limit: omitted.length, parse_errors: parseErrors, unmatched_apis: unmatched, unanalyzed_languages: unanalyzed },
     limitations: [
       'Static call chains only; dynamic dispatch, wrappers outside the descriptors and unresolved imports hide reads.',
       'static_risk findings do not establish executed queries, row counts or scans; cite a trace, query log or plan for observed cost.',

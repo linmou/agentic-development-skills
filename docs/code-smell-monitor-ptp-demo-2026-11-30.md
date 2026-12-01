@@ -4,8 +4,8 @@ Intent: record the first real bootstrap → review → refresh run of the `code-
 
 ## Setup
 
-- **Target:** `linmou/PhishingTrainingProgram` at `d167615` (default branch `no_sign_up`), in a fresh worktree on branch `chore/code-smell-monitor-child-skill`. The child skill is committed there as `035b675`. No application, CI or configuration file changed.
-- **Upstream:** this repository's stacked branches for #28 (contract `1.1.0`). The first child (`035b675`) resolved the shared scripts through `CODE_SMELL_MONITOR_HOME`; see *Update 2026-12-01* for the self-contained child that replaced it.
+- **Target:** `linmou/PhishingTrainingProgram` at `d167615` (default branch `no_sign_up`), in a fresh worktree on branch `chore/code-smell-monitor-child-skill`. The child skill is committed there as a single commit, `deedaca` (the branch was squashed on 2026-12-01). No application, CI or configuration file changed.
+- **Upstream:** this repository's stacked branches for #28 (contract `1.1.0`). The first child version resolved the shared scripts through `CODE_SMELL_MONITOR_HOME`; see *Update 2026-12-01* for the self-contained child that replaced it.
 - **Environment:** `--install never`. TypeScript resolves from the main checkout's `tutor-system/node_modules`, which the worktree uses through an untracked symlink. System `python3` 3.9 ran the generated commands. The analyzer scripts on this path did not need 3.10 features; the documented minimum stays 3.10.
 
 ## Bootstrap
@@ -81,7 +81,7 @@ The report never calls these scopes clean.
 
 ## Update 2026-12-01: self-contained child
 
-The child no longer depends on `code-smell-monitor`, matching how pstack's generated verification skills work. Refresh (`spec` → `render`) moved the PTP child to the new format, committed as `78c97c3`:
+The child no longer depends on `code-smell-monitor`, matching how pstack's generated verification skills work. Refresh (`spec` → `render`) moved the PTP child to the new format:
 - It copied 11 scripts and 7 guides into the child.
 - It replaced the `upstream` block with a `toolkit` block in place.
 - It dropped `metadata.requires` and the call examples.
@@ -91,3 +91,12 @@ The `room-state` review then ran with `HOME` set to an empty directory and `CODE
 - The child's freshness script exited 0, and its scope command exited 0.
 - Every analyzer command ran from the child's `scripts/`.
 - The 7 data-access candidates were identical to the earlier run.
+
+## Update 2026-12-01 (audit fixes)
+
+A three-reviewer audit found coverage gaps the child did not report, plus some housekeeping problems. After the fixes:
+- The PTP child also records generated gaps: `python outside package roots` and `data access in tutor-system (python)`.
+- It removes the committed bytecode and keeps `__pycache__` out with a `.gitignore`.
+- It fingerprints governing documents for freshness.
+
+The `services` review run with no parent reachable still gives the same 27 candidates, with data-access status `covered` and no unmatched descriptors or unanalyzed languages. The PTP branch was squashed to one commit, `deedaca`, so its history never contains bytecode.

@@ -114,6 +114,10 @@ class ChildSkillTests(unittest.TestCase):
         self.assertIn("skills/billing", roots)
         self.assertNotIn("skills/notes-skill", roots)
         self.assertIn("skills/notes-skill", inventory["skill_folders_excluded"])
+        write(self.repo / "skills/group/nested/SKILL.md", "---\nname: nested\ndescription: x\n---\n")
+        write(self.repo / "skills/group/nested/package.json", "{}")
+        inventory = child_skill.discover(self.repo)
+        self.assertNotIn("skills/group/nested", [item["root"] for item in inventory["packages"]])
 
     def test_discover_embedded_configs_and_unowned_sources(self):
         write(self.repo / "web/package.json", json.dumps({"eslintConfig": {"extends": ["react-app"]}, "knip": {}}))
@@ -289,7 +293,7 @@ class ChildSkillTests(unittest.TestCase):
         with mock.patch.object(child_skill, "copied_sources", return_value=sources):
             update = child_skill.stale(self.repo, self.child)["update_available"]
             self.assertEqual((update["available"], update["files"]), (True, ["references/tool_matrix.md"]))
-            self.assertEqual(self.render()["written"], ["provenance.json", "references/tool_matrix.md"])
+            self.assertEqual(self.render()["written"], ["references/tool_matrix.md", "provenance.json"])
         self.assertEqual(copy.read_text(), "updated upstream guide\n")
 
     def test_renamed_and_retired_blocks_from_older_children(self):
@@ -387,6 +391,82 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual(list(self.child.rglob("__pycache__")), [])
         (self.child / "scripts/__pycache__").mkdir()
         self.assertIn("scripts/__pycache__", self.render()["removed"])
+
+    def test_mixed_stack_package_and_non_js_entrypoints_are_gaps(self):
+        write(self.repo / "web/scripts/sync.py", "db.table('rooms').select('*').execute()\n")
+        self.spec["data_access"]["query_apis"][0]["descriptor"] = {"entry": {"methods": ["from"]}, "read": ["select"]}
+        self.spec["data_access"]["entrypoints"].append({"name": "sync", "paths": ["web/scripts/sync.py"]})
+        self.render()
+        text = (self.child / "SKILL.md").read_text()
+        self.assertIn("data access in web (python)", text)
+        self.assertIn("| sync | web/scripts/sync.py | no (see coverage gaps) |", text)
+        self.assertIn("data access entrypoint sync", text)
+
+    def without_root_package(self):
+        (self.repo / "pyproject.toml").unlink()
+        self.spec["packages"] = [package for package in self.spec["packages"] if package["root"] != "."]
+        self.spec["analyzers"] = [item for item in self.spec["analyzers"] if item["config"] != "pyproject.toml"]
+
+    def test_discovery_gaps_survive_a_spec_that_omits_them(self):
+        self.without_root_package()
+        self.spec["gaps"] = []
+        write(self.repo / "admin/package.json", "{}")
+        write(self.repo / "admin/index.ts", "export {};\n")
+        write(self.repo / "skills/notes/SKILL.md", "---\nname: notes\ndescription: x\n---\n")
+        write(self.repo / "loose/tool.ts", "export {};\n")
+        self.render()
+        coverage = (self.child / "SKILL.md").read_text().split("managed=coverage")[1]
+        for area in ("stack tools:go", "package admin", "skill folders", "typescript outside package roots"):
+            self.assertIn(f"| {area} |", coverage)
+
+    def test_draft_placeholders_are_rejected(self):
+        draft = child_skill.draft_spec(child_skill.discover(self.repo))
+        errors = child_skill.validate_spec(draft, self.repo)
+        self.assertTrue(any("replace the draft placeholder" in error for error in errors), errors)
+
+    def test_frontmatter_indentation_flow_maps_and_requires_lists(self):
+        self.render()
+        skill = self.child / "SKILL.md"
+        body = skill.read_text().split("\n---\n", 1)[1]
+        skill.write_text("---\nname: x\ndescription: y\nmetadata:\n    owner: data-team\n    requires:\n"
+                         "      - other@^1.0.0\n      - code-smell-monitor@^1.1.0\n    generated-by: old\n---\n" + body)
+        self.assertEqual(self.render()["status"], "ok")
+        text = skill.read_text()
+        self.assertIn("metadata:\n    owner: data-team\n    requires:\n      - other@^1.0.0\n    generated-by: code-smell-monitor", text)
+        self.assertNotIn("code-smell-monitor@", text)
+        self.assertTrue(child_skill.validate_child(self.repo, self.child)["valid"])
+        skill.write_text("---\nname: x\ndescription: y\nmetadata: {owner: data-team}\n---\n" + body)
+        result = self.render()
+        self.assertEqual(result["status"], "error")
+        self.assertIn("inline map", result["errors"][0])
+        skill.write_text("---\nname: x\ndescription: y\nmetadata:\n    owner: a\n  generated-by: b\n---\n" + body)
+        self.assertIn("frontmatter metadata mixes indentation levels", child_skill.validate_child(self.repo, self.child)["errors"])
+
+    def test_validate_rejects_scripts_outside_the_child(self):
+        self.render()
+        skill = self.child / "SKILL.md"
+        clean = skill.read_text()
+        for line in ('python3 "$CSM_HOME"/scripts/code_smell_monitor.py --repo .', "node ${TOOLS}/scripts/data_access.cjs",
+                     "python3 ../other/scripts/run.py"):
+            skill.write_text(clean + "\n" + line + "\n")
+            errors = child_skill.validate_child(self.repo, self.child)["errors"]
+            self.assertTrue(any("not this child's own script" in error for error in errors), line)
+
+    def test_changed_governing_document_marks_constraints_stale(self):
+        write(self.repo / "docs/adr/0003-proposal.md", "Status: proposed\n")
+        self.render()
+        write(self.repo / "docs/adr/0003-proposal.md", "Status: accepted\n")
+        report = child_skill.stale(self.repo, self.child)
+        self.assertEqual(report["structure_changes"]["governing_docs"]["modified"], ["docs/adr/0003-proposal.md"])
+        self.assertIn("constraints", report["affected_blocks"])
+
+    def test_new_unowned_source_directories_mark_coverage_stale(self):
+        self.without_root_package()
+        self.render()
+        write(self.repo / "jobs/nightly.ts", "export {};\n")
+        report = child_skill.stale(self.repo, self.child)
+        self.assertIn("unowned_sources", report["structure_changes"])
+        self.assertIn("coverage", report["affected_blocks"])
 
     def test_legacy_child_files_are_removed_on_refresh(self):
         self.render()

@@ -87,6 +87,22 @@ test('a descriptor that matches no call is partial coverage, not clean', () => {
   assert.deepEqual(result.findings, []);
 });
 
+test('non-JS/TS source in scope is reported as unanalyzed, not covered', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'data-access-mixed-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.writeFileSync(path.join(dir, 'src', 'page.ts'), "declare const supabase: any;\nexport const one = () => supabase.from('t').select('*').limit(1);\n");
+    fs.writeFileSync(path.join(dir, 'src', 'job.py'), "db.table('t').select('*')\n");
+    fs.writeFileSync(path.join(dir, 'src', 'test_job.py'), "pass\n");
+    const result = analyze(ts, dir, [path.join(dir, 'src', 'page.ts')], { scope: ['src'] });
+    assert.equal(result.status, 'partial');
+    assert.deepEqual(result.omissions.unanalyzed_languages, { python: 1 });
+    assert.equal(analyze(ts, dir, [path.join(dir, 'src', 'page.ts')], { scope: ['src/page.ts'] }).status, 'covered');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('descriptor validation and CLI exit codes', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'data-access-'));
   try {
