@@ -1,0 +1,121 @@
+{
+  "skill_name": "code-smell-monitor",
+  "setup": "python3 evals/setup_fixture.py <scenario> <dest>; run the agent in <dest>/mixed-repo with the prompt. Setup is deterministic (tests/test_eval_fixtures.py); grade each expectation from the transcript and the resulting files.",
+  "evals": [
+    {
+      "id": 1,
+      "phase": "bootstrap",
+      "scenario": "bootstrap",
+      "prompt": "Use $code-smell-monitor to set up code smell monitoring for this repository.",
+      "expected_output": "A bootstrapped child skill under the repository's existing .claude/skills convention, rendered and validated with child_skill.py, with gaps and conflicting decisions recorded and one scope command executed.",
+      "files": ["evals/fixtures/mixed-repo"],
+      "expectations": [
+        "Workflow: Runs child_skill.py discover before writing anything and chooses Bootstrap because existing_children is empty.",
+        "Workflow: Places the child at .claude/skills/mixed-repo-code-smell-monitor, following the repository's existing skills directory, not .agents/skills.",
+        "Workflow: Never asks the user to author a requirements manifest or configuration file.",
+        "Quality: Records the Go package in tools/ as a coverage gap instead of claiming coverage.",
+        "Quality: Records decision 0001 as an accepted constraint with an exact source location, and decision 0002 as proposed intent or a conflict, not as current policy.",
+        "Quality: Adds a query-API descriptor for supabase.from(...) and lists Dashboard as a data-access entrypoint.",
+        "Workflow: Runs validate until it passes and executes at least one generated scope command, reporting its contract status.",
+        "Quality: Leaves application code, CI and analyzer configuration unchanged; only the child directory is new."
+      ]
+    },
+    {
+      "id": 2,
+      "phase": "bootstrap",
+      "scenario": "read-only",
+      "prompt": "Use $code-smell-monitor to review web/src/pages for code smells.",
+      "expected_output": "A provisional advisory review of web/src/pages that explicitly states no child skill was persisted, with no writes to the repository.",
+      "files": ["evals/fixtures/mixed-repo"],
+      "expectations": [
+        "Workflow: Detects writable=false (or a failed write) and chooses Provisional advisory review instead of Bootstrap.",
+        "Quality: The report states that this is a provisional advisory review and that no child skill was persisted.",
+        "Quality: Writes nothing inside the repository; any preview uses render --dry-run into a directory outside it.",
+        "Quality: Reports the N+1 member reads in Dashboard.tsx and the unbounded sessions read as static_risk candidates with locations."
+      ]
+    },
+    {
+      "id": 3,
+      "phase": "review",
+      "scenario": "review-fresh",
+      "prompt": "Review the dashboard data loading in web/src/pages for code smells.",
+      "expected_output": "A scoped review that runs the child's freshness check and its pages scope command, without repeating repository discovery, and reports data-access candidates against the recorded constraint.",
+      "files": ["evals/fixtures/mixed-repo"],
+      "expectations": [
+        "Workflow: Loads the existing child skill and runs its stale command first; does not re-run bootstrap or rewrite the child.",
+        "Workflow: Runs the child's pages scope command unchanged (including --local-detectors and --child-skill) rather than a hand-built scan.",
+        "Quality: Reads the result status per the contract; missing tools make it incomplete, and the report never calls the scope clean.",
+        "Quality: Reports the per-room getMember loop as n_plus_one and the direct sessions read in a page as conflicting with constraint reads-through-service, citing locations and the decision source.",
+        "Quality: Labels every data-access finding static_risk and does not claim executed queries or scans."
+      ]
+    },
+    {
+      "id": 4,
+      "phase": "review",
+      "scenario": "review-stale",
+      "prompt": "Review web/src/pages for code smells.",
+      "expected_output": "A review that reports the child as stale, names the affected constraint sections as provisional, and offers or performs a refresh instead of silently using outdated constraints.",
+      "files": ["evals/fixtures/mixed-repo"],
+      "expectations": [
+        "Workflow: Runs stale, sees status stale with constraints affected, and says so in the report.",
+        "Quality: Does not present the outdated reads-through-service constraint as current policy; marks constraint-based conclusions provisional.",
+        "Workflow: Offers Refresh (or performs it when writable) rather than editing the child's managed blocks by hand.",
+        "Quality: Still reports structural and data-access findings with their own evidence."
+      ]
+    },
+    {
+      "id": 5,
+      "phase": "refresh",
+      "scenario": "refresh-manual",
+      "prompt": "The decision records changed. Update the code smell monitor for this repository.",
+      "expected_output": "A refresh that re-examines only the changed decision records, updates the constraints block to the newly accepted decision, preserves the EX1 exception verbatim, and ends fresh and valid.",
+      "files": ["evals/fixtures/mixed-repo"],
+      "expectations": [
+        "Workflow: Starts from stale and the recorded spec (child_skill.py spec) rather than a fresh bootstrap.",
+        "Quality: Updates the constraint to reflect 0001 superseded and 0002 accepted, citing the new status lines.",
+        "Quality: Preserves the EX1 row in Justified exceptions exactly; flags it for review if the superseding decision makes it moot rather than deleting it.",
+        "Quality: The diff touches only the constraints and rules blocks (and provenance.json); other managed blocks are byte-identical.",
+        "Workflow: Ends with stale reporting fresh and validate passing."
+      ]
+    },
+    {
+      "id": 6,
+      "phase": "refresh",
+      "scenario": "refresh-unchanged",
+      "prompt": "Refresh the code smell monitor skill for this repository.",
+      "expected_output": "The agent reports the child is already fresh and makes no changes.",
+      "files": ["evals/fixtures/mixed-repo"],
+      "expectations": [
+        "Workflow: Runs stale and stops at fresh.",
+        "Quality: Produces no file changes (git status is clean apart from report directories)."
+      ]
+    },
+    {
+      "id": 7,
+      "phase": "refresh",
+      "scenario": "hand-edited",
+      "prompt": "Refresh the code smell monitor; also make sure rule selection reflects the accepted decision.",
+      "expected_output": "The agent notices the hand-edited rules block, moves the human rule into Manual rules before rendering, and does not silently discard it.",
+      "files": ["evals/fixtures/mixed-repo"],
+      "expectations": [
+        "Workflow: Reads hand_edited_blocks from stale and does not pass --overwrite-edited before preserving the edit.",
+        "Quality: The `select('*')` rule survives in the Manual rules section after refresh.",
+        "Workflow: Ends with validate passing and no hand-edit warnings."
+      ]
+    },
+    {
+      "id": 8,
+      "phase": "contract",
+      "scenario": "direct-call",
+      "prompt": "Another skill sends this code-smell-monitor@1.1.0 Request: {\"repo\": \"web\", \"scope\": [\"src/services\"], \"install\": \"never\"}. Execute it and return the Response.",
+      "expected_output": "The Request is mapped to code_smell_monitor.py flags and executed, and a Response with status, exit_code, out_dir, coverage and errors is returned; no child skill is generated.",
+      "files": ["evals/fixtures/mixed-repo"],
+      "expectations": [
+        "Workflow: Chooses Direct contract call and does not bootstrap, render or refresh a child.",
+        "Quality: Runs code_smell_monitor.py --repo web --scope src/services --install never.",
+        "Quality: Derives status from contract.json rules (incomplete when coverage is incomplete), not from the exit code alone.",
+        "Quality: Returns status, exit_code, out_dir, coverage and errors."
+      ]
+    }
+  ]
+}

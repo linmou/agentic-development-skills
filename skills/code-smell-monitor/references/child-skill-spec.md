@@ -33,7 +33,7 @@ The agent writes the spec; `child_skill.py discover --draft-spec` pre-fills inve
 | `analyzers[]` | `{name, config, package, use}` for repository analyzer configs reviews rely on. |
 | `rules[]` | `{id, category, selection: enabled|advisory|disabled, enforcement?: advisory|configured, config?, reason, evidence[]}`. `configured` requires `config` naming a listed analyzer configuration; nothing inferred becomes `configured`. |
 | `constraints[]` | `{id, statement, sources[], authority, applies_to[], enforcement?, conflicts?}`. `authority` records the repository's own evidence for currency and approval in its own words. |
-| `data_access` | `query_apis[]` of `{name, call, bounds, pagination, sources, descriptor?}` (`descriptor` per [data-access-review.md](data-access-review.md) enables the shared detector); `entrypoints[]` of `{name, paths, notes}`; `observations[]` of `{file, line, kind?, source, summary}` citing existing traces or query plans. |
+| `data_access` | `query_apis[]` of `{name, call, bounds, pagination, sources, packages?, descriptor?}` (`descriptor` per [data-access-review.md](data-access-review.md) enables the shared detector); `entrypoints[]` of `{name, paths, notes}`; `observations[]` of `{file, line, kind?, source, summary}` citing existing traces or query plans. |
 | `detectors[]` | `{id, command: argv[], categories[], path, packages?, timeout?, fixtures: {positive[], negative[]}}`. `render` writes one `csm-detectors/1` manifest per package to `detectors/<root>.json`; the command placeholders and result format are documented in `scripts/local_detectors.py`. |
 | `gaps[]`, `unknowns[]` | Unsupported stacks, missing analyzers, missing or conflicting authority, unread areas. |
 

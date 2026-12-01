@@ -75,6 +75,7 @@ ANALYZER_PATTERNS = [
     (re.compile(r"^sonar-project\.properties$"), "sonar"),
 ]
 PYPROJECT_TOOLS = ("ruff", "mypy", "vulture", "bandit", "pylint", "pyright", "radon")
+PACKAGE_JSON_TOOLS = {"eslintConfig": "eslint", "knip": "knip", "jscpd": "jscpd", "prettier": "prettier"}
 INSTRUCTION_FILES = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTRIBUTING.md", "ARCHITECTURE.md", ".cursorrules"}
 DECISION_DIRS = {"adr", "adrs", "decisions", "architecture", "rfc", "rfcs", "design"}
 SKILLS_DIRS = [".agents/skills", ".claude/skills", ".codex/skills", ".cursor/skills", ".github/skills", "skills"]
@@ -270,8 +271,24 @@ def discover(repo: Path) -> dict[str, Any]:
             for candidate in PYPROJECT_TOOLS:
                 if f"[tool.{candidate}" in text:
                     analyzers.append({"path": item, "analyzer": candidate, "package": owning_root(item, roots)})
+        elif tool is None and name == "package.json":
+            try:
+                manifest = json.loads((repo / item).read_text())
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                manifest = {}
+            for key, candidate in PACKAGE_JSON_TOOLS.items():
+                if isinstance(manifest, dict) and key in manifest:
+                    analyzers.append({"path": item, "analyzer": candidate, "package": owning_root(item, roots)})
         elif tool:
             analyzers.append({"path": item, "analyzer": tool, "package": owning_root(item, roots)})
+    unowned: dict[str, dict[str, Any]] = {}
+    for item in files:
+        kind = EXTENSIONS.get(Path(item).suffix)
+        if kind and kind != "sql" and owning_root(item, roots) is None:
+            entry = unowned.setdefault(kind, {"files": 0, "dirs": set()})
+            entry["files"] += 1
+            entry["dirs"].add(Path(item).parts[0] if len(Path(item).parts) > 1 else ".")
+    unowned_sources = {kind: {"files": entry["files"], "dirs": sorted(entry["dirs"])} for kind, entry in sorted(unowned.items())}
     instructions = sorted(item for item, name in names.items() if name in INSTRUCTION_FILES)
     decision_dirs = sorted({str(Path(item).parent) for item in files
                             if Path(item).parent.name.lower() in DECISION_DIRS and item.endswith((".md", ".mdx", ".rst", ".txt"))})
@@ -299,6 +316,7 @@ def discover(repo: Path) -> dict[str, Any]:
         "analyzer_configs": analyzers, "instruction_candidates": instructions,
         "decision_dir_candidates": decision_dirs, "skills_dirs": skills_dirs,
         "proposed_skills_dir": proposed, "existing_children": children, "unsupported": unsupported,
+        "unowned_sources": unowned_sources,
         "note": "Inventory facts only. Instruction and decision candidates have unknown authority until the agent reads them.",
     }
 
@@ -327,6 +345,10 @@ def draft_spec(inventory: dict[str, Any]) -> dict[str, Any]:
         })
     if not inventory["packages"]:
         gaps.append({"area": "package roots", "reason": "No package manifest found; select scopes manually."})
+    for kind, entry in inventory.get("unowned_sources", {}).items():
+        gaps.append({"area": f"{kind} outside package roots",
+                     "reason": f"{entry['files']} files in {', '.join(entry['dirs'])} belong to no package manifest; "
+                               "the scope commands do not cover them."})
     if not inventory["analyzer_configs"]:
         gaps.append({"area": "analyzer configuration", "reason": "No repository analyzer configuration found; bundled defaults only."})
     return {
@@ -434,6 +456,10 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
         if require(api, ["name", "call", "sources"], where, errors):
             for path in api.get("sources", []):
                 check_path(repo, path, f"{where}.sources", errors)
+            roots = {package.get("root") for package in packages if isinstance(package, dict)}
+            for root in api.get("packages", []):
+                if root not in roots:
+                    errors.append(f"{where}.packages: {root} is not a listed package root")
             descriptor = api.get("descriptor")
             if descriptor is not None:
                 entry = descriptor.get("entry", {}) if isinstance(descriptor, dict) else {}
@@ -494,7 +520,8 @@ def report_dir(package: dict[str, Any], scope: dict[str, Any]) -> str:
 def query_descriptors(spec: dict[str, Any], package: dict[str, Any]) -> dict[str, Any] | None:
     """The csm-query-apis/1 file for one JS/TS package, or None when no API has a descriptor."""
     data = spec.get("data_access") or {}
-    apis = [{"name": api["name"], **api["descriptor"]} for api in data.get("query_apis", []) if api.get("descriptor")]
+    apis = [{"name": api["name"], **api["descriptor"]} for api in data.get("query_apis", [])
+            if api.get("descriptor") and (not api.get("packages") or package["root"] in api["packages"])]
     if not apis or not {"javascript", "typescript"} & set(package.get("stacks", [])):
         return None
     root = package["root"]
