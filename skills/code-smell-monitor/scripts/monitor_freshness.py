@@ -36,8 +36,18 @@ MANIFESTS = {
     "package.json": "javascript", "pyproject.toml": "python", "setup.py": "python",
     "setup.cfg": "python", "requirements.txt": "python", "go.mod": "go", "Cargo.toml": "rust",
     "pom.xml": "java", "build.gradle": "java", "build.gradle.kts": "kotlin", "Gemfile": "ruby",
-    "composer.json": "php", "deno.json": "typescript",
+    "composer.json": "php", "deno.json": "typescript", "pubspec.yaml": "dart", "mix.exs": "elixir",
+    "rebar.config": "erlang", "CMakeLists.txt": "cpp", "meson.build": "c", "build.sbt": "scala",
+    "Package.swift": "swift", "stack.yaml": "haskell", "project.clj": "clojure", "deps.edn": "clojure",
+    "dune-project": "ocaml", "build.zig": "zig", "Project.toml": "julia",
 }
+MANIFEST_PATTERNS = [(re.compile(r".+\.csproj$"), "csharp"), (re.compile(r".+\.fsproj$"), "fsharp"),
+                     (re.compile(r".+\.vbproj$"), "vbnet"), (re.compile(r".+\.cabal$"), "haskell"),
+                     (re.compile(r".+\.gemspec$"), "ruby")]
+
+
+def manifest_kind(name: str) -> str | None:
+    return MANIFESTS.get(name) or next((kind for pattern, kind in MANIFEST_PATTERNS if pattern.match(name)), None)
 LOCKFILES = {
     "package-lock.json": "npm ci", "pnpm-lock.yaml": "pnpm install --frozen-lockfile",
     "yarn.lock": "yarn install --immutable", "bun.lockb": "bun install --frozen-lockfile",
@@ -49,7 +59,25 @@ EXTENSIONS = {
     ".cts": "typescript", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript",
     ".cjs": "javascript", ".go": "go", ".rs": "rust", ".java": "java", ".kt": "kotlin",
     ".rb": "ruby", ".php": "php", ".cs": "csharp", ".swift": "swift", ".sql": "sql",
-    ".vue": "vue", ".svelte": "svelte", ".astro": "astro",
+    ".vue": "vue", ".svelte": "svelte", ".astro": "astro", ".dart": "dart", ".ex": "elixir", ".exs": "elixir",
+    ".erl": "erlang", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".m": "objective-c", ".mm": "objective-c", ".scala": "scala", ".sc": "scala", ".clj": "clojure", ".cljs": "clojure",
+    ".hs": "haskell", ".lua": "lua", ".r": "r", ".R": "r", ".jl": "julia", ".pl": "perl", ".pm": "perl",
+    ".fs": "fsharp", ".fsx": "fsharp", ".vb": "vbnet", ".zig": "zig", ".nim": "nim", ".cr": "crystal",
+    ".groovy": "groovy", ".ml": "ocaml", ".sh": "shell", ".bash": "shell", ".ps1": "powershell", ".sol": "solidity",
+}
+# Extensions that are not program source. Anything else unrecognised is reported as unclassified, never ignored.
+NON_SOURCE = {
+    ".md", ".mdx", ".mdc", ".rst", ".txt", ".adoc", ".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml", ".ini", ".cfg",
+    ".conf", ".env", ".lock", ".xml", ".csv", ".tsv", ".html", ".htm", ".css", ".scss", ".sass", ".less", ".svg",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tiff", ".pdf", ".woff", ".woff2", ".ttf", ".otf",
+    ".eot", ".mp3", ".mp4", ".wav", ".webm", ".mov", ".zip", ".gz", ".tgz", ".tar", ".jar", ".map", ".snap",
+    ".feature", ".gitignore", ".gitattributes", ".gitkeep", ".editorconfig", ".npmrc", ".nvmrc", ".prettierrc",
+    ".eslintignore", ".dockerignore", ".properties", ".log", ".pem", ".crt", ".key", ".pub", ".sum", ".mod",
+    ".ipynb", ".pptx", ".docx", ".xlsx", ".drawio", ".excalidraw", ".bak", ".patch", ".diff", ".tmpl", ".template",
+    ".example", ".sample", ".j2", ".hbs", ".ejs", ".mustache", ".graphql", ".gql", ".proto", ".sql", ".prisma",
+    ".tf", ".tfvars", ".hcl", ".dockerfile", ".plist", ".pbxproj", ".xcconfig", ".storyboard", ".xib", ".gradle",
+    ".lockb", ".tsbuildinfo", ".DS_Store", ".icns", ".avif", ".heic", ".jsonl", ".parquet", ".db", ".sqlite",
 }
 SUPPORTED_STACKS = {"python", "javascript", "typescript"}
 ANALYZER_PATTERNS = [
@@ -162,12 +190,12 @@ def discover(repo: Path) -> dict[str, Any]:
                      if not any(folder.startswith(other + "/") for other in skill_folders)]
     files = [item for item in every if not any(item.startswith(folder + "/") for folder in skill_folders)]
     names = {item: Path(item).name for item in files}
-    roots = sorted({rel((repo / item).parent, repo) for item, name in names.items() if name in MANIFESTS})
+    roots = sorted({rel((repo / item).parent, repo) for item, name in names.items() if manifest_kind(name)})
     packages = []
     for root in roots:
         base = repo / root
-        manifests = sorted(name for name in MANIFESTS if (base / name).is_file())
-        stacks = {MANIFESTS[name] for name in manifests}
+        manifests = sorted(item.name for item in base.iterdir() if item.is_file() and manifest_kind(item.name))
+        stacks = {manifest_kind(name) for name in manifests}
         counts: dict[str, int] = {}
         for item in files:
             if owning_root(item, roots) == root and Path(item).suffix in EXTENSIONS:
@@ -216,6 +244,11 @@ def discover(repo: Path) -> dict[str, Any]:
             entry["files"] += 1
             entry["dirs"].add(Path(item).parts[0] if len(Path(item).parts) > 1 else ".")
     unowned_sources = {kind: {"files": entry["files"], "dirs": sorted(entry["dirs"])} for kind, entry in sorted(unowned.items())}
+    unclassified: dict[str, int] = {}
+    for item in files:
+        suffix = Path(item).suffix
+        if suffix and suffix not in EXTENSIONS and suffix.lower() not in NON_SOURCE and not manifest_kind(Path(item).name):
+            unclassified[suffix] = unclassified.get(suffix, 0) + 1
     instructions = sorted(item for item, name in names.items() if name in INSTRUCTION_FILES)
     decision_files = sorted(item for item in files
                             if Path(item).parent.name.lower() in DECISION_DIRS and item.endswith((".md", ".mdx", ".rst", ".txt")))
@@ -246,7 +279,7 @@ def discover(repo: Path) -> dict[str, Any]:
         "governing_doc_hashes": {item: sha((repo / item).read_bytes()) for item in sorted(set(instructions) | set(decision_files))},
         "skill_folders_excluded": skill_folders, "skills_dirs": skills_dirs,
         "proposed_skills_dir": proposed, "existing_children": children, "unsupported": unsupported,
-        "unowned_sources": unowned_sources,
+        "unowned_sources": unowned_sources, "unclassified_extensions": dict(sorted(unclassified.items())),
         "note": "Inventory facts only. Instruction and decision candidates have unknown authority until the agent reads them.",
     }
 
@@ -259,6 +292,7 @@ def discovery_digest(inventory: dict[str, Any]) -> dict[str, Any]:
         "analyzer_configs": sorted(f"{item['path']}#{item['analyzer']}" for item in inventory["analyzer_configs"]),
         "governing_docs": inventory.get("governing_doc_hashes", {}),
         "unowned_sources": {kind: entry["dirs"] for kind, entry in inventory.get("unowned_sources", {}).items()},
+        "unclassified_extensions": sorted(inventory.get("unclassified_extensions", {})),
     }
 
 
@@ -291,8 +325,9 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
                               if isinstance(before[key], dict) and before[key][path] != after[key][path])
         if added or removed or changed_docs:
             structure[key] = {"added": added, "removed": removed, **({"modified": changed_docs} if changed_docs else {})}
-    if "unowned_sources" in before and before["unowned_sources"] != after.get("unowned_sources"):
-        structure["unowned_sources"] = {"before": before["unowned_sources"], "after": after.get("unowned_sources")}
+    for key in ("unowned_sources", "unclassified_extensions"):
+        if key in before and before[key] != after.get(key):
+            structure[key] = {"before": before[key], "after": after.get(key)}
     stacks = {root: stack for root, stack in after.get("stacks", {}).items() if before.get("stacks", {}).get(root, stack) != stack}
     if stacks:
         structure["stacks"] = stacks
@@ -302,7 +337,7 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
         affected |= {"analyzers", "coverage"}
     if "governing_docs" in structure:
         affected |= {"constraints"}
-    if "unowned_sources" in structure:
+    if "unowned_sources" in structure or "unclassified_extensions" in structure:
         affected |= {"coverage"}
     _, body = read_frontmatter((child / "SKILL.md").read_text()) if (child / "SKILL.md").is_file() else ({}, "")
     recorded = provenance.get("blocks", {})

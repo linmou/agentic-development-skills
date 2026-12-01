@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from monitor_freshness import (  # noqa: E402  shared with generated children, which carry a copy
     ANALYZER_PATTERNS, DECISION_DIRS, EXTENSIONS, INSTRUCTION_FILES, INVENTORY_SCHEMA, LOCKFILES, MANAGED_RE,
     MANIFESTS, PACKAGE_JSON_TOOLS, PYPROJECT_TOOLS, SCHEMA, SCRIPT_KEYS, SKILLS_DIRS, SKIP_DIRS, SUPPORTED_STACKS,
-    discover, discovery_digest, freshness, is_git, list_files, owning_root, read_frontmatter, rel, sha,
+    discover, discovery_digest, freshness, is_git, list_files, manifest_kind, owning_root, read_frontmatter, rel, sha,
 )
 GENERATOR = "code-smell-monitor child_skill.py"
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -400,6 +400,11 @@ def discovery_gaps(spec: dict[str, Any], inventory: dict[str, Any]) -> list[dict
         if package["supported"] and package["root"] not in listed:
             gaps.append({"area": f"package {package['root']}",
                          "reason": "Discovered package root with a supported stack that no scope covers."})
+    unclassified = inventory.get("unclassified_extensions", {})
+    if unclassified:
+        gaps.append({"area": "unclassified file types",
+                     "reason": f"{', '.join(sorted(unclassified))} files are neither known source nor known non-source; "
+                               "no analyzer covers them. Classify them before trusting coverage."})
     catalog = [folder for folder in inventory.get("skill_folders_excluded", []) if not folder.startswith(".")]
     if catalog:
         gaps.append({"area": "skill folders",
@@ -454,9 +459,10 @@ def inputs_by_block(spec: dict[str, Any], repo: Path) -> dict[str, list[str]]:
     blocks: dict[str, set[str]] = {block: set() for block in BLOCKS}
     for package in spec.get("packages", []):
         base = repo / package["root"]
-        for name in [*MANIFESTS, *LOCKFILES]:
-            if (base / name).is_file():
-                blocks["packages"].add(rel(base / name, repo))
+        if base.is_dir():
+            for item in sorted(base.iterdir()):
+                if item.is_file() and (manifest_kind(item.name) or item.name in LOCKFILES):
+                    blocks["packages"].add(rel(item, repo))
     for analyzer in spec.get("analyzers", []):
         blocks["analyzers"].add(analyzer["config"])
     for rule in spec.get("rules", []):
@@ -642,6 +648,12 @@ class FrontmatterError(ValueError):
     pass
 
 
+def _scalar_with_children(lines: list[str]) -> bool:
+    """A key with an inline value and deeper lines below it, other than a YAML block scalar (| or >)."""
+    value = lines[0].split(":", 1)[1].strip()
+    return bool(value) and not value.startswith(("|", ">")) and any(line.strip() for line in lines[1:])
+
+
 def frontmatter_text(spec: dict[str, Any], existing: str) -> str:
     """Regenerate name, description and metadata.generated-by; keep every other line exactly as written."""
     name = skill_name(spec)
@@ -667,7 +679,7 @@ def frontmatter_text(spec: dict[str, Any], existing: str) -> str:
         indent = next((line[:len(line) - len(line.lstrip())] for line in body if line.strip()), "  ")
         kept: list[str] = []
         for sub, sub_lines in _entries(body, indent):
-            if sub and sub_lines[0].split(":", 1)[1].strip() and any(line.strip() for line in sub_lines[1:]):
+            if sub and _scalar_with_children(sub_lines):
                 raise FrontmatterError(f"metadata.{sub} has a value and more-indented lines below it; "
                                        "use one indentation level for metadata keys")
             if sub == "generated-by":
@@ -888,8 +900,7 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
                     errors.append("frontmatter metadata mixes indentation levels")
                 entries = _entries(meta_body, indent)
                 subs = [sub for sub, _ in entries]
-                if any(sub and lines_[0].split(":", 1)[1].strip() and any(line.strip() for line in lines_[1:])
-                       for sub, lines_ in entries):
+                if any(sub and _scalar_with_children(lines_) for sub, lines_ in entries):
                     errors.append("frontmatter metadata mixes indentation levels")
                 errors += [f"frontmatter metadata.{sub} appears more than once" for sub in set(subs) if subs.count(sub) > 1]
     errors += [f"frontmatter key {key} appears more than once" for key, count in seen_keys.items() if key and count > 1]

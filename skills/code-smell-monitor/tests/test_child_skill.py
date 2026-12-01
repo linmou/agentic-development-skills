@@ -513,6 +513,42 @@ class ChildSkillTests(unittest.TestCase):
         skill.write_text(skill.read_text() + "\nSee ~/.agents/skills/code-smell-monitor/SKILL.md for details.\n")
         self.assertFalse(child_skill.validate_child(self.repo, self.child)["valid"])
 
+    def test_other_ecosystems_are_discovered_not_dropped(self):
+        write(self.repo / "mobile/pubspec.yaml", "name: app\n")
+        write(self.repo / "mobile/lib/main.dart", "void main() {}\n")
+        write(self.repo / "native/CMakeLists.txt", "project(x)\n")
+        write(self.repo / "native/src/core.cpp", "int main() {}\n")
+        write(self.repo / "desktop/App.csproj", "<Project/>\n")
+        write(self.repo / "desktop/Program.cs", "class P {}\n")
+        inventory = child_skill.discover(self.repo)
+        self.assertTrue({"mobile:dart", "native:cpp", "desktop:csharp"} <= set(inventory["unsupported"]), inventory["unsupported"])
+        self.render()
+        coverage = (self.child / "SKILL.md").read_text().split("managed=coverage")[1]
+        for area in ("stack mobile:dart", "stack native:cpp", "stack desktop:csharp"):
+            self.assertIn(f"| {area} |", coverage)
+        write(self.repo / "server/mix.exs", "defmodule X do end\n")
+        report = child_skill.stale(self.repo, self.child)
+        self.assertIn("server", report["structure_changes"]["package_roots"]["added"])
+
+    def test_unclassified_file_types_are_reported_and_tracked(self):
+        write(self.repo / "web/src/flow.xyzlang", "rule x\n")
+        self.assertEqual(child_skill.discover(self.repo)["unclassified_extensions"], {".xyzlang": 1})
+        self.render()
+        self.assertIn("| unclassified file types | .xyzlang files", (self.child / "SKILL.md").read_text())
+        write(self.repo / "web/src/other.qqq", "x\n")
+        report = child_skill.stale(self.repo, self.child)
+        self.assertIn("unclassified_extensions", report["structure_changes"])
+        self.assertIn("coverage", report["affected_blocks"])
+
+    def test_yaml_block_scalars_in_metadata_are_kept_and_valid(self):
+        self.render()
+        skill = self.child / "SKILL.md"
+        text = skill.read_text().replace("metadata:\n", "metadata:\n  notes: |\n    first line\n    second line\n", 1)
+        skill.write_text(text)
+        self.assertEqual(self.render()["status"], "ok")
+        self.assertIn("  notes: |\n    first line\n    second line\n", skill.read_text())
+        self.assertTrue(child_skill.validate_child(self.repo, self.child)["valid"])
+
     def test_legacy_child_files_are_removed_on_refresh(self):
         self.render()
         provenance = json.loads((self.child / "provenance.json").read_text())

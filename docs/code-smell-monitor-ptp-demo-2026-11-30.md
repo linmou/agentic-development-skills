@@ -4,7 +4,7 @@ Intent: record the first real bootstrap → review → refresh run of the `code-
 
 ## Setup
 
-- **Target:** `linmou/PhishingTrainingProgram` at `d167615` (default branch `no_sign_up`), in a fresh worktree on branch `chore/code-smell-monitor-child-skill`. The child skill is committed there as a single commit, `deedaca` (the branch was squashed on 2026-12-01). No application, CI or configuration file changed.
+- **Target:** `linmou/PhishingTrainingProgram` at `d167615` (default branch `no_sign_up`), in a fresh worktree on branch `chore/code-smell-monitor-child-skill`. The child skill is committed there as a single commit, `99f40f8` (the branch was squashed on 2026-12-01). No application, CI or configuration file changed.
 - **Upstream:** this repository's stacked branches for #28 (contract `1.1.0`). The first child version resolved the shared scripts through `CODE_SMELL_MONITOR_HOME`; see *Update 2026-12-01* for the self-contained child that replaced it.
 - **Environment:** `--install never`. TypeScript resolves from the main checkout's `tutor-system/node_modules`, which the worktree uses through an untracked symlink. System `python3` 3.9 ran the generated commands. The analyzer scripts on this path did not need 3.10 features; the documented minimum stays 3.10.
 
@@ -99,4 +99,4 @@ A three-reviewer audit found coverage gaps the child did not report, plus some h
 - It removes the committed bytecode and keeps `__pycache__` out with a `.gitignore`.
 - It fingerprints governing documents for freshness.
 
-The `services` review run with no parent reachable still gives the same 27 candidates, with data-access status `covered` and no unmatched descriptors or unanalyzed languages. The PTP branch was squashed to one commit, `deedaca`, so its history never contains bytecode.
+The `services` review run with no parent reachable still gives the same 27 candidates, with data-access status `covered` and no unmatched descriptors or unanalyzed languages. The PTP branch was squashed to one commit, `99f40f8`, so its history never contains bytecode.

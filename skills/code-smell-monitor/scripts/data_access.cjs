@@ -19,8 +19,13 @@ const CLIENT_FILTER = new Set(['filter', 'find', 'findIndex', 'some', 'every']);
 const RETRY = /\b(attempts?|retr(y|ies)|tries)\b/i;
 const TEST_FILE = /(^|\/)(__tests__|__mocks__|test-support|tests?)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$/;
 // Source in other languages can hold data access this JS/TS detector never sees; it is reported, not ignored.
-const OTHER_LANGUAGES = { '.vue': 'vue', '.svelte': 'svelte', '.astro': 'astro', '.py': 'python', '.go': 'go', '.rb': 'ruby', '.java': 'java', '.kt': 'kotlin', '.php': 'php',
-  '.cs': 'csharp', '.rs': 'rust', '.swift': 'swift', '.scala': 'scala' };
+const OTHER_LANGUAGES = { '.vue': 'vue', '.svelte': 'svelte', '.astro': 'astro', '.py': 'python', '.go': 'go',
+  '.rb': 'ruby', '.java': 'java', '.kt': 'kotlin', '.php': 'php', '.cs': 'csharp', '.rs': 'rust', '.swift': 'swift',
+  '.scala': 'scala', '.sc': 'scala', '.dart': 'dart', '.ex': 'elixir', '.exs': 'elixir', '.erl': 'erlang', '.c': 'c',
+  '.h': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.cxx': 'cpp', '.hpp': 'cpp', '.hh': 'cpp', '.m': 'objective-c',
+  '.mm': 'objective-c', '.clj': 'clojure', '.cljs': 'clojure', '.hs': 'haskell', '.lua': 'lua', '.r': 'r', '.R': 'r',
+  '.jl': 'julia', '.pl': 'perl', '.pm': 'perl', '.fs': 'fsharp', '.fsx': 'fsharp', '.vb': 'vbnet', '.zig': 'zig',
+  '.nim': 'nim', '.cr': 'crystal', '.groovy': 'groovy', '.ml': 'ocaml', '.sol': 'solidity' };
 const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.code-smell-monitor', 'vendor', '__pycache__', '.venv', 'venv']);
 
 function unanalyzedSources(repo, scope, includeTests) {
