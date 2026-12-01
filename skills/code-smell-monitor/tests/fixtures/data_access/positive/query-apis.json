@@ -1,12 +1,69 @@
 {
   "schema": "csm-query-apis/1",
   "apis": [
-    {"name": "supabase", "entry": {"methods": ["from"]}, "resource_arg": 0, "read": ["select"],
-     "write": ["insert", "update", "upsert", "delete"], "bounds": ["limit", "range", "single", "maybeSingle"]},
-    {"name": "rest", "entry": {"functions": ["apiGet"]}, "resource_arg": 0, "read": [], "bound_args": ["limit", "pageSize"]}
+    {
+      "name": "supabase",
+      "entry": {
+        "methods": [
+          "from"
+        ]
+      },
+      "resource_arg": 0,
+      "read": [
+        "select"
+      ],
+      "write": [
+        "insert",
+        "update",
+        "upsert",
+        "delete"
+      ],
+      "bounds": [
+        "limit",
+        "range",
+        "single",
+        "maybeSingle"
+      ]
+    },
+    {
+      "name": "rest",
+      "entry": {
+        "functions": [
+          "apiGet"
+        ]
+      },
+      "resource_arg": 0,
+      "read": [],
+      "bound_args": [
+        "limit",
+        "pageSize"
+      ]
+    },
+    {
+      "name": "gateway",
+      "entry": {
+        "methods": [
+          "request"
+        ]
+      },
+      "resource_arg": 0,
+      "read": [],
+      "read_resources": [
+        "read_review"
+      ],
+      "write_resources": [
+        "process_message"
+      ],
+      "bounded_by_server": true
+    }
   ],
   "observations": [
-    {"file": "src/pages.ts", "line": 29, "kind": "unbounded_read", "source": "traces/audit-log.json",
-     "summary": "query log shows a full audit_log read on dashboard load"}
+    {
+      "file": "src/pages.ts",
+      "line": 29,
+      "kind": "unbounded_read",
+      "source": "traces/audit-log.json",
+      "summary": "query log shows a full audit_log read on dashboard load"
+    }
   ]
 }

@@ -38,6 +38,23 @@
         "limit",
         "pageSize"
       ]
+    },
+    {
+      "name": "gateway",
+      "entry": {
+        "methods": [
+          "request"
+        ]
+      },
+      "resource_arg": 0,
+      "read": [],
+      "read_resources": [
+        "read_review"
+      ],
+      "write_resources": [
+        "process_message"
+      ],
+      "bounded_by_server": true
     }
   ],
   "observations": []

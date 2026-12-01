@@ -20,7 +20,9 @@ Intent: find static data-access risks (over-fetching, client-side pagination, N+
 - `entry.methods` matches `x.<method>(…)`; `entry.functions` matches a bare call `fn(…)`. Describe the repository's own wrappers, not only the vendor SDK. A wrapper that hides the vendor call needs its own entry.
 - `read`/`write` classify a chain by any method in it. An empty `read` list makes every matching call a read.
 - `bounds` (chain methods) and `bound_args` (object-literal keys in any chain call) make a read bounded.
-- `resource_arg` names the argument that identifies the table or endpoint. Without it the receiver text is used.
+- `resource_arg` names the argument that identifies the table, endpoint or gateway operation. Without it the receiver text is used.
+- `read_resources` / `write_resources` classify by that literal (for example gateway operation names) and take precedence over method lists.
+- `bounded_by_server: true` marks APIs whose reads the server already bounds (a gateway with its own read contract), so they are never `unbounded_read`.
 
 ## Candidates
 
@@ -29,7 +31,7 @@ Intent: find static data-access risks (over-fetching, client-side pagination, N+
 | `unbounded_read` | A read with no bound. |
 | `client_side_pagination` | An unbounded read whose result is paged with `.slice`/`.splice`. |
 | `over_fetching` | An unbounded read whose result is narrowed with `.filter`/`.find`/`.some`/`.every`. |
-| `n_plus_one` | A read, or a statically resolved call that reaches one, inside a loop over a collection (`for…of`, `for…in`, `map`/`forEach`/… callbacks). `loop.parallel` marks `Promise.all(xs.map(…))`. |
+| `n_plus_one` | A read or write (`operation`), or a statically resolved call that reaches one, inside a loop over a collection (`for…of`, `for…in`, `map`/`forEach`/… callbacks). `loop.parallel` marks `Promise.all(xs.map(…))`. |
 | `loop_read` | The same inside a counter, `while` or `do` loop: paging (`paged: true` when the read is bounded), chunking or polling. Check whether the caller needs every row. Loops whose header names an attempt, retry or tries counter are retries and are not reported. |
 | `repeated_read` | Identical read chains in one function, outside mutually exclusive branches and loops. |
 

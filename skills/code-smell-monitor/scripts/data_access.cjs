@@ -145,14 +145,17 @@ function analyze(ts, repo, filenames, { apis = DEFAULT_APIS, observations = [], 
           const calls = chainCalls(top);
           const names = calls.map(calleeName);
           const read = api.read || [], write = api.write || [];
-          const operation = names.some(n => write.includes(n)) ? 'write'
+          const arg = Number.isInteger(api.resource_arg) ? node.arguments[api.resource_arg] : null;
+          const literal = arg && ts.isStringLiteralLike(arg) ? arg.text : null;
+          const operation = literal && (api.write_resources || []).includes(literal) ? 'write'
+            : literal && (api.read_resources || []).includes(literal) ? 'read'
+            : names.some(n => write.includes(n)) ? 'write'
             : (names.some(n => read.includes(n)) || !read.length) ? 'read' : null;
           if (!operation) continue;
-          const bounded = names.some(n => (api.bounds || []).includes(n))
+          const bounded = api.bounded_by_server === true || names.some(n => (api.bounds || []).includes(n))
             || calls.some(call => objectKeys(call).some(key => (api.bound_args || []).includes(key)));
-          const arg = Number.isInteger(api.resource_arg) ? node.arguments[api.resource_arg] : null;
-          const resource = arg && ts.isStringLiteralLike(arg) ? arg.text
-            : ts.isPropertyAccessExpression(node.expression) ? node.expression.expression.getText() : name;
+          const resource = literal
+            || (ts.isPropertyAccessExpression(node.expression) ? node.expression.expression.getText() : name);
           const op = { api: api.name, operation, bounded, resource: `${api.name}:${resource}`, node, top,
             text: top.getText().replace(/\s+/g, ''), fn: enclosingFn(node), at: loc(node) };
           ops.push(op);
@@ -164,7 +167,7 @@ function analyze(ts, repo, filenames, { apis = DEFAULT_APIS, observations = [], 
     })(sf);
   }
 
-  // 2. Functions that perform reads, transitively through statically resolved calls.
+  // 2. Functions that perform data operations, transitively through statically resolved calls.
   const declFn = decl => {
     if (!decl) return null;
     if (isFn(decl)) return decl;
@@ -195,13 +198,13 @@ function analyze(ts, repo, filenames, { apis = DEFAULT_APIS, observations = [], 
       ts.forEachChild(node, visit);
     })(sf);
   }
-  const reads = new Map();
-  for (const op of ops) if (op.operation === 'read' && op.fn) reads.set(op.fn, reads.get(op.fn) || op);
+  const performs = new Map();
+  for (const op of ops) if (op.fn && (!performs.has(op.fn) || op.operation === 'read' && performs.get(op.fn).operation !== 'read')) performs.set(op.fn, op);
   for (let changed = true; changed;) {
     changed = false;
     for (const [from, targets] of edges) {
-      if (reads.has(from)) continue;
-      for (const target of targets) if (reads.has(target)) { reads.set(from, reads.get(target)); changed = true; break; }
+      if (performs.has(from)) continue;
+      for (const target of targets) if (performs.has(target)) { performs.set(from, performs.get(target)); changed = true; break; }
     }
   }
 
@@ -234,20 +237,20 @@ function analyze(ts, repo, filenames, { apis = DEFAULT_APIS, observations = [], 
   // Collection loops issue one query per item (N+1); counter/condition loops page or chunk; retry loops are neither.
   function reportLoop(loop, at, op, extra, bounded) {
     if (loop.retry) return;
-    const via = extra.via ? 'call that reads ' : '';
+    const via = extra.via ? `call that performs ` : '';
     if (loop.collection) {
-      add('n_plus_one', at, { api: op.api, resource: op.resource, loop, ...extra,
-        message: `${via}${op.resource} read inside ${loop.parallel ? 'a parallel ' : 'a '}${loop.kind} over a collection; one query per item` });
-    } else {
+      add('n_plus_one', at, { api: op.api, resource: op.resource, operation: op.operation, loop, ...extra,
+        message: `${via}${op.resource} ${op.operation} inside ${loop.parallel ? 'a parallel ' : 'a '}${loop.kind} over a collection; one request per item` });
+    } else if (op.operation === 'read') {
       add('loop_read', at, { api: op.api, resource: op.resource, loop, paged: bounded === true, ...extra,
         message: `${via}${op.resource} read repeated per ${loop.kind} iteration (${bounded === true ? 'paging' : 'chunking or polling'}); check the total rows the caller needs` });
     }
   }
   const specific = new Set();
-  for (const op of ops.filter(item => item.operation === 'read')) {
+  for (const op of ops) {
     const loop = loopOf(op.node);
     if (loop) reportLoop(loop, op.at, op, { expression: op.text.slice(0, 160) }, op.bounded);
-    if (op.bounded || !op.fn) continue;
+    if (op.operation !== 'read' || op.bounded || !op.fn) continue;
     let holder = op.top.parent;
     if (holder && ts.isAwaitExpression(holder)) holder = holder.parent;
     if (!holder || !ts.isVariableDeclaration(holder)) continue;
@@ -278,8 +281,8 @@ function analyze(ts, repo, filenames, { apis = DEFAULT_APIS, observations = [], 
     }
   }
   for (const site of callSites) {
-    const loop = reads.has(site.target) ? loopOf(site.node) : null;
-    if (loop) reportLoop(loop, loc(site.node), reads.get(site.target), { via: site.node.expression.getText().slice(0, 80) }, null);
+    const loop = performs.has(site.target) ? loopOf(site.node) : null;
+    if (loop) reportLoop(loop, loc(site.node), performs.get(site.target), { via: site.node.expression.getText().slice(0, 80) }, null);
   }
   const branches = node => {
     const out = [];

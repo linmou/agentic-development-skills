@@ -439,7 +439,7 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
                 entry = descriptor.get("entry", {}) if isinstance(descriptor, dict) else {}
                 if not (entry.get("methods") or entry.get("functions")):
                     errors.append(f"{where}.descriptor.entry: methods or functions required")
-                for key in ("read", "write", "bounds", "bound_args"):
+                for key in ("read", "write", "bounds", "bound_args", "read_resources", "write_resources"):
                     if not isinstance(descriptor.get(key, []), list):
                         errors.append(f"{where}.descriptor.{key}: list required")
     for index, obs in enumerate(data.get("observations", [])):

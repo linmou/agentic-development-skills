@@ -25,9 +25,12 @@ function run(kind, extra = {}) {
 }
 
 function expected(kind) {
-  const header = fs.readFileSync(path.join(FIXTURES, kind, 'src', 'pages.ts'), 'utf8').split('\n')[0];
-  const list = header.replace('// expect:', '').trim();
-  return list === '(none)' ? [] : list.split(',').map(item => item.trim());
+  return sources(path.join(FIXTURES, kind)).flatMap(file => {
+    const header = fs.readFileSync(file, 'utf8').split('\n')[0];
+    if (!header.startsWith('// expect:')) return [];
+    const list = header.replace('// expect:', '').trim();
+    return list === '(none)' ? [] : list.split(',').map(item => item.trim());
+  }).sort();
 }
 
 test('positive fixtures yield every expected candidate type', () => {
@@ -37,6 +40,9 @@ test('positive fixtures yield every expected candidate type', () => {
   const parallel = result.findings.find(f => f.type === 'n_plus_one' && f.loop.parallel);
   assert.ok(parallel && parallel.via.startsWith('getUser'), 'cross-file N+1 through a resolved call');
   assert.ok(result.findings.some(f => f.resource === 'rest:/assessments'), 'custom function descriptor');
+  const gateway = result.findings.find(f => f.resource === 'gateway:process_message');
+  assert.equal(gateway.type, 'n_plus_one');
+  assert.equal(gateway.operation, 'write', 'write_resources classify gateway operations');
 });
 
 test('negative fixtures yield no candidates', () => {
