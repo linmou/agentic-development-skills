@@ -231,7 +231,8 @@ def owning_root(path: str, roots: list[str]) -> str | None:
 
 
 def discover(repo: Path) -> dict[str, Any]:
-    files = list_files(repo)
+    # Skills (including this child's detectors and fixtures) are not application code.
+    files = [item for item in list_files(repo) if not any(item.startswith(prefix + "/") for prefix in SKILLS_DIRS)]
     names = {item: Path(item).name for item in files}
     roots = sorted({rel((repo / item).parent, repo) for item, name in names.items() if name in MANIFESTS})
     packages = []
@@ -439,10 +440,22 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
     unique(spec.get("detectors", []), "id", "detectors", errors)
     for index, detector in enumerate(spec.get("detectors", [])):
         where = f"detectors[{index}]"
-        if require(detector, ["id", "command", "covers", "fixtures"], where, errors):
+        if require(detector, ["id", "command", "categories", "path", "fixtures"], where, errors):
+            command = detector.get("command")
+            if not isinstance(command, list) or not all(isinstance(arg, str) and arg for arg in command):
+                errors.append(f"{where}.command: argv list of strings required")
+            check_path(repo, detector.get("path"), f"{where}.path", errors)
+            roots = {package.get("root") for package in packages if isinstance(package, dict)}
+            for root in detector.get("packages", []):
+                if root not in roots:
+                    errors.append(f"{where}.packages: {root} is not a listed package root")
             fixtures = detector.get("fixtures", {})
             if not isinstance(fixtures, dict) or not fixtures.get("positive") or not fixtures.get("negative"):
                 errors.append(f"{where}.fixtures: positive and negative fixtures required")
+            else:
+                for kind in ("positive", "negative"):
+                    for path in fixtures[kind]:
+                        check_path(repo, path, f"{where}.fixtures.{kind}", errors)
     for index, gap in enumerate(spec.get("gaps", [])):
         require(gap, ["area", "reason"], f"gaps[{index}]", errors)
     if not isinstance(spec.get("unknowns", []), list):
@@ -464,14 +477,41 @@ def report_dir(package: dict[str, Any], scope: dict[str, Any]) -> str:
     return f".code-smell-monitor/{slug(package['root'])}-{slug(scope['name'])}"
 
 
-def scope_command(package: dict[str, Any], scope: dict[str, Any]) -> str:
+def package_detectors(spec: dict[str, Any], package: dict[str, Any]) -> list[dict[str, Any]]:
+    return [item for item in spec.get("detectors", []) if not item.get("packages") or package["root"] in item["packages"]]
+
+
+def manifest_path(spec: dict[str, Any], package: dict[str, Any]) -> str:
+    return f"{spec['skills_dir']}/{skill_name(spec)}/detectors/{slug(package['root'])}.json"
+
+
+def scope_request(spec: dict[str, Any], package: dict[str, Any], scope: dict[str, Any]) -> dict[str, Any]:
+    """The upstream Request for one scope; repo-relative paths, run from the repository root."""
     root = package["root"]
-    paths = [Path(path).relative_to(root).as_posix() if root != "." else path for path in scope["paths"]]
-    paths = [path or "." for path in paths]
-    flags = " --architecture" if package.get("architecture") else ""
-    out = report_dir(package, scope)
-    return (f'python3 "$CODE_SMELL_MONITOR_HOME/scripts/code_smell_monitor.py" --repo {root} '
-            f"--scope {' '.join(paths)} --install never{flags} --out {out}")
+    paths = [Path(path).relative_to(root).as_posix() or "." if root != "." else path for path in scope["paths"]]
+    request: dict[str, Any] = {"repo": root, "scope": paths, "install": "never", "out": report_dir(package, scope)}
+    if package.get("architecture"):
+        request["architecture"] = True
+    if package_detectors(spec, package):
+        request["local_detectors"] = manifest_path(spec, package)
+    request["child_skill"] = f"{spec['skills_dir']}/{skill_name(spec)}"
+    return request
+
+
+FLAGS = {"repo": "--repo", "scope": "--scope", "install": "--install", "architecture": "--architecture",
+         "local_detectors": "--local-detectors", "out": "--out", "child_skill": "--child-skill"}
+
+
+def scope_command(spec: dict[str, Any], package: dict[str, Any], scope: dict[str, Any]) -> str:
+    parts = ['python3 "$CODE_SMELL_MONITOR_HOME/scripts/code_smell_monitor.py"']
+    request = scope_request(spec, package, scope)
+    for key in [key for key in FLAGS if key in request]:
+        value = request[key]
+        if value is True:
+            parts.append(FLAGS[key])
+        else:
+            parts.append(f"{FLAGS[key]} {' '.join(value) if isinstance(value, list) else value}")
+    return " ".join(parts)
 
 
 def inputs_by_block(spec: dict[str, Any], repo: Path) -> dict[str, list[str]]:
@@ -490,9 +530,8 @@ def inputs_by_block(spec: dict[str, Any], repo: Path) -> dict[str, list[str]]:
     for api in (spec.get("data_access") or {}).get("query_apis", []):
         blocks["data-access"] |= {strip_lines(path) for path in api.get("sources", [])}
     for detector in spec.get("detectors", []):
-        for key in ("path", "manifest"):
-            if detector.get(key):
-                blocks["detectors"].add(strip_lines(detector[key]))
+        if detector.get("path"):
+            blocks["detectors"].add(strip_lines(detector["path"]))
     return {block: sorted(path for path in paths if (repo / path).is_file()) for block, paths in blocks.items() if paths}
 
 
@@ -541,7 +580,7 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str) -> dict[str, s
         for check in package.get("existing_checks", []):
             setup.append(f"- `{package['root']}`: existing check `{check}`")
         for scope in package["scopes"]:
-            rows.append([f"`{package['root']}`", scope["name"], scope["purpose"], f"`{scope_command(package, scope)}`"])
+            rows.append([f"`{package['root']}`", scope["name"], scope["purpose"], f"`{scope_command(spec, package, scope)}`"])
     blocks["packages"] = (
         "## Package roots and commands\n\n"
         "Run from the repository root. Each command is one versioned upstream Request; keep its flags unchanged when "
@@ -587,8 +626,10 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str) -> dict[str, s
     blocks["data-access"] = text
     detectors = spec.get("detectors", [])
     blocks["detectors"] = "## Local detectors\n\n" + (
-        table(["id", "covers", "command", "fixtures"],
-              [[item["id"], item["covers"], f"`{item['command']}`",
+        "Scope commands pass the package's manifest with `--local-detectors`. Check them against their fixtures with "
+        f"`python3 \"$CODE_SMELL_MONITOR_HOME/scripts/child_skill.py\" validate --repo . --child {child} --run-fixtures`.\n\n"
+        + table(["id", "categories", "packages", "source", "fixtures"],
+              [[item["id"], item["categories"], item.get("packages") or "all", f"`{item['path']}`",
                 f"{len(item['fixtures'].get('positive', []))} positive / {len(item['fixtures'].get('negative', []))} negative"]
                for item in detectors])
         + "\nA local detector that fails or is missing makes coverage `incomplete`.\n"
@@ -646,19 +687,29 @@ def call_examples(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
     for package in spec["packages"]:
         scope = package["scopes"][0]
         root = package["root"]
-        paths = [Path(path).relative_to(root).as_posix() or "." if root != "." else path for path in scope["paths"]]
-        request: dict[str, Any] = {"repo": root, "scope": paths, "install": "never",
-                                   "out": report_dir(package, scope)}
+        request = scope_request(spec, package, scope)
         provenance = {"repo": "package root from Package roots and commands",
                       "scope": "smallest scope chosen in Review workflow step 2",
                       "install": "fixed to never for reproducible child reviews",
-                      "out": "per-scope report directory recorded in the report"}
-        if package.get("architecture"):
-            request["architecture"] = True
-            provenance["architecture"] = "package architecture setting in Package roots and commands"
+                      "out": "per-scope report directory recorded in the report",
+                      "architecture": "package architecture setting in Package roots and commands",
+                      "local_detectors": "package detector manifest generated from Local detectors",
+                      "child_skill": "this child skill's directory"}
+        provenance = {key: value for key, value in provenance.items() if key in request}
         examples[f"{slug(root)}-{slug(scope['name'])}.json"] = {
             "case": f"scoped review of {scope['name']} in {root}", "request": request, "provenance": provenance}
     return examples
+
+
+def detector_manifests(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    manifests = {}
+    for package in spec["packages"]:
+        detectors = package_detectors(spec, package)
+        if detectors:
+            manifests[f"{slug(package['root'])}.json"] = {"schema": "csm-detectors/1", "detectors": [
+                {key: item[key] for key in ("id", "command", "categories", "timeout", "fixtures") if key in item}
+                for item in detectors]}
+    return manifests
 
 
 def splice(text: str, blocks: dict[str, str], recorded: dict[str, str], overwrite: set[str]) -> tuple[str, list[str], list[str]]:
@@ -694,8 +745,10 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
     blocks = render_blocks(spec, repo, version)
     skill_path, provenance_path = target / "SKILL.md", target / "provenance.json"
     recorded: dict[str, str] = {}
+    previous_generated: list[str] = []
     if provenance_path.is_file():
-        recorded = json.loads(provenance_path.read_text()).get("blocks", {})
+        previous = json.loads(provenance_path.read_text())
+        recorded, previous_generated = previous.get("blocks", {}), previous.get("generated", [])
     warnings: list[str] = []
     if skill_path.is_file():
         existing = skill_path.read_text()
@@ -714,17 +767,22 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
     skill_text = write_frontmatter(frontmatter_for(spec, version, front)) + "\n" + body.lstrip("\n")
     inputs = inputs_by_block(spec, repo)
     all_inputs = sorted({path for paths in inputs.values() for path in paths})
+    generated = {f"references/calls/code-smell-monitor/{name}": dumps(example) for name, example in call_examples(spec).items()}
+    generated.update({f"detectors/{name}": dumps(manifest) for name, manifest in detector_manifests(spec).items()})
     provenance = {
         "schema": SCHEMA, "generator": GENERATOR, "upstream_contract": version, "spec": spec,
+        "generated": sorted(generated),
         "discovery": discovery_digest(discover(repo)),
         "inputs": {path: {"sha256": digest, "blocks": sorted(block for block, paths in inputs.items() if path in paths)}
                    for path, digest in fingerprints(all_inputs, repo).items()},
         "blocks": {block: sha(content) for block, content in sorted(blocks.items())},
     }
-    files = {"SKILL.md": skill_text, "provenance.json": dumps(provenance)}
-    for name, example in call_examples(spec).items():
-        files[f"references/calls/code-smell-monitor/{name}"] = dumps(example)
-    written, unchanged = [], []
+    files = {"SKILL.md": skill_text, "provenance.json": dumps(provenance), **generated}
+    written, unchanged, removed = [], [], []
+    for name in sorted(set(previous_generated) - set(generated)):
+        if (target / name).is_file():
+            (target / name).unlink()
+            removed.append(name)
     for name, content in files.items():
         path = target / name
         if path.is_file() and path.read_text() == content:
@@ -733,7 +791,8 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
         written.append(name)
-    return {"status": "ok", "child": str(target), "written": written, "unchanged": unchanged, "warnings": warnings}
+    return {"status": "ok", "child": str(target), "written": written, "unchanged": unchanged, "removed": removed,
+            "warnings": warnings}
 
 
 # ---------------------------------------------------------------- staleness and validation
@@ -792,7 +851,7 @@ def stale(repo: Path, child: Path) -> dict[str, Any]:
     }
 
 
-def validate_child(repo: Path, child: Path) -> dict[str, Any]:
+def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
     skill = child / "SKILL.md"
@@ -849,7 +908,32 @@ def validate_child(repo: Path, child: Path) -> dict[str, Any]:
         for scope in request.get("scope", []):
             if not (base / scope).exists():
                 errors.append(f"{path.name}: scope {scope} does not exist under {request.get('repo')}")
-    return {"valid": not errors, "errors": errors, "warnings": warnings}
+        for key in ("local_detectors", "child_skill"):
+            if key in request and not (repo / request[key]).exists():
+                errors.append(f"{path.name}: {key} {request[key]} does not exist")
+    fixtures = []
+    manifests = sorted((child / "detectors").glob("*.json")) if (child / "detectors").is_dir() else []
+    if run_fixtures and manifests:
+        module = bundled("local_detectors")
+        for manifest in manifests:
+            try:
+                report = module.check_fixtures(manifest, repo)
+            except ValueError as exc:
+                report = {"valid": False, "checks": [], "errors": [str(exc)]}
+            fixtures += report["checks"]
+            errors += [f"{manifest.name}: {error}" for error in report["errors"]]
+    result: dict[str, Any] = {"valid": not errors, "errors": errors, "warnings": warnings}
+    if run_fixtures:
+        result["fixture_checks"] = fixtures
+    return result
+
+
+def bundled(name: str) -> Any:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, UPSTREAM / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
 
 
 # ---------------------------------------------------------------- CLI
@@ -876,6 +960,7 @@ def main(argv: list[str] | None = None) -> int:
     four = sub.add_parser("validate", help="check a child skill")
     four.add_argument("--repo", default=".")
     four.add_argument("--child", type=Path, required=True)
+    four.add_argument("--run-fixtures", action="store_true", help="run local detectors against their fixtures")
     args = parser.parse_args(argv)
     repo = Path(args.repo).resolve()
     if not repo.is_dir():
@@ -913,7 +998,7 @@ def main(argv: list[str] | None = None) -> int:
         result = stale(repo, child)
         print(dumps(result), end="")
         return {"fresh": 0, "stale": 1, "incompatible": 1}.get(result["status"], 2)
-    result = validate_child(repo, child)
+    result = validate_child(repo, child, args.run_fixtures)
     print(dumps(result), end="")
     return 0 if result["valid"] else 1
 

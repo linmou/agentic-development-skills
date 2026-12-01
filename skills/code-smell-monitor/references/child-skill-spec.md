@@ -11,7 +11,8 @@ Intent: define the repository-owned skill the meta-skill produces, so every boot
 | `SKILL.md` | generator + people | The deliverable: review workflow, commands, rule selection, constraints, data access, detectors, gaps, manual rules, exceptions, provenance summary. |
 | `provenance.json` | generator | The spec, input fingerprints, discovery digest and managed-block hashes that `stale` compares. Supports refresh; it is not a configuration surface. |
 | `references/calls/code-smell-monitor/*.json` | generator | One call example per package, so `skill-contract/scripts/check_contracts.py` checks the child against the upstream contract. |
-| `detectors/`, `fixtures/` | agent + people | Optional project-local detectors, each with positive and negative fixtures. |
+| `detectors/<root>.json` | generator | Local detector manifests passed as `--local-detectors`. |
+| `detectors/`, `fixtures/` (other files) | agent + people | Optional project-local detector sources, each with positive and negative fixtures. |
 
 ## SKILL.md ownership
 
@@ -33,7 +34,7 @@ The agent writes the spec; `child_skill.py discover --draft-spec` pre-fills inve
 | `rules[]` | `{id, category, selection: enabled|advisory|disabled, enforcement?: advisory|configured, config?, reason, evidence[]}`. `configured` requires `config` naming a listed analyzer configuration; nothing inferred becomes `configured`. |
 | `constraints[]` | `{id, statement, sources[], authority, applies_to[], enforcement?, conflicts?}`. `authority` records the repository's own evidence for currency and approval in its own words. |
 | `data_access` | `query_apis[]` of `{name, call, bounds, pagination, sources}`; `entrypoints[]` of `{name, paths, notes}`. |
-| `detectors[]` | `{id, command, covers, path?, fixtures: {positive[], negative[]}}`. |
+| `detectors[]` | `{id, command: argv[], categories[], path, packages?, timeout?, fixtures: {positive[], negative[]}}`. `render` writes one `csm-detectors/1` manifest per package to `detectors/<root>.json`; the command placeholders and result format are documented in `scripts/local_detectors.py`. |
 | `gaps[]`, `unknowns[]` | Unsupported stacks, missing analyzers, missing or conflicting authority, unread areas. |
 
 Sources accept `path` or `path:line[-line]`. Fingerprints cover package manifests and lockfiles, analyzer configs, rule evidence, constraint sources, query-API sources and detector files, plus a discovery digest of package roots, stacks and analyzer configs. Fingerprints use content hashes only, so unchanged inputs re-render byte-identically.
