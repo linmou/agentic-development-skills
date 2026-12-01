@@ -18,7 +18,10 @@ const PAGINATE = new Set(['slice', 'splice']);
 const CLIENT_FILTER = new Set(['filter', 'find', 'findIndex', 'some', 'every']);
 const RETRY = /\b(attempts?|retr(y|ies)|tries)\b/i;
 const TEST_FILE = /(^|\/)(__tests__|__mocks__|test-support|tests?)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$/;
-// Source in other languages can hold data access this JS/TS detector never sees; it is reported, not ignored.
+const JS_TS_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts']);
+const TYPE_STUB_EXTENSIONS = new Set(['.pyi']);
+const AUXILIARY_SCRIPT_EXTENSIONS = new Set(['.sh', '.bash', '.zsh', '.ps1']);
+// Non-test source in other languages/component formats can hold data access this JS/TS detector never sees; it is reported, not ignored.
 const OTHER_LANGUAGES = { '.vue': 'vue', '.svelte': 'svelte', '.astro': 'astro', '.py': 'python', '.go': 'go',
   '.rb': 'ruby', '.java': 'java', '.kt': 'kotlin', '.php': 'php', '.cs': 'csharp', '.rs': 'rust', '.swift': 'swift',
   '.scala': 'scala', '.sc': 'scala', '.dart': 'dart', '.ex': 'elixir', '.exs': 'elixir', '.erl': 'erlang', '.c': 'c',
@@ -26,7 +29,7 @@ const OTHER_LANGUAGES = { '.vue': 'vue', '.svelte': 'svelte', '.astro': 'astro',
   '.mm': 'objective-c', '.clj': 'clojure', '.cljs': 'clojure', '.hs': 'haskell', '.lua': 'lua', '.r': 'r', '.R': 'r',
   '.jl': 'julia', '.pl': 'perl', '.pm': 'perl', '.fs': 'fsharp', '.fsx': 'fsharp', '.vb': 'vbnet', '.zig': 'zig',
   '.nim': 'nim', '.cr': 'crystal', '.groovy': 'groovy', '.ml': 'ocaml', '.sol': 'solidity' };
-const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.code-smell-monitor', 'vendor', '__pycache__', '.venv', 'venv']);
+const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.code-smell-monitor', 'vendor', '__pycache__', '.venv', 'venv', '.serena', '.specify', '.idea', '.vscode']);
 
 function unanalyzedSources(repo, scope, includeTests) {
   const counts = {};
@@ -40,7 +43,9 @@ function unanalyzedSources(repo, scope, includeTests) {
       for (const name of fs.readdirSync(full)) visit(path.join(full, name));
       return;
     }
-    const language = OTHER_LANGUAGES[path.extname(full)];
+    const ext = path.extname(full);
+    if (TYPE_STUB_EXTENSIONS.has(ext) || AUXILIARY_SCRIPT_EXTENSIONS.has(ext)) return;
+    const language = OTHER_LANGUAGES[ext];
     const rel = path.relative(repo, full).split(path.sep).join('/');
     if (language && (includeTests || !TEST_FILE.test(rel))) counts[language] = (counts[language] || 0) + 1;
   };
@@ -384,4 +389,11 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { analyze, loadDescriptors, DEFAULT_APIS };
+module.exports = {
+  analyze, loadDescriptors, DEFAULT_APIS,
+  JS_TS_EXTENSIONS: [...JS_TS_EXTENSIONS],
+  OTHER_LANGUAGES,
+  TYPE_STUB_EXTENSIONS: [...TYPE_STUB_EXTENSIONS],
+  AUXILIARY_SCRIPT_EXTENSIONS: [...AUXILIARY_SCRIPT_EXTENSIONS],
+  TEST_FILE,
+};

@@ -4,7 +4,7 @@ Intent: record the first real bootstrap → review → refresh run of the `code-
 
 ## Setup
 
-- **Target:** `linmou/PhishingTrainingProgram` at `d167615` (default branch `no_sign_up`), in a fresh worktree on branch `chore/code-smell-monitor-child-skill`. The child skill is committed there as a single commit, `99f40f8` (the branch was squashed on 2026-12-01). No application, CI or configuration file changed.
+- **Target:** `linmou/PhishingTrainingProgram` at `d167615` (default branch `no_sign_up`), in a fresh worktree on branch `chore/code-smell-monitor-child-skill`. The child skill is committed there as a single commit, `f6917b4` (the branch was squashed on 2026-12-01). No application, CI or configuration file changed.
 - **Upstream:** this repository's stacked branches for #28 (contract `1.1.0`). The first child version resolved the shared scripts through `CODE_SMELL_MONITOR_HOME`; see *Update 2026-12-01* for the self-contained child that replaced it.
 - **Environment:** `--install never`. TypeScript resolves from the main checkout's `tutor-system/node_modules`, which the worktree uses through an untracked symlink. System `python3` 3.9 ran the generated commands. The analyzer scripts on this path did not need 3.10 features; the documented minimum stays 3.10.
 
@@ -92,11 +92,12 @@ The `room-state` review then ran with `HOME` set to an empty directory and `CODE
 - Every analyzer command ran from the child's `scripts/`.
 - The 7 data-access candidates were identical to the earlier run.
 
-## Update 2026-12-01 (audit fixes)
+## Update 2026-12-01 (audit fixes and script/agent rebalance)
 
-A three-reviewer audit found coverage gaps the child did not report, plus some housekeeping problems. After the fixes:
-- The PTP child also records generated gaps: `python outside package roots` and `data access in tutor-system (python)`.
-- It removes the committed bytecode and keeps `__pycache__` out with a `.gitignore`.
-- It fingerprints governing documents for freshness.
+Multi-reviewer audits surfaced child hygiene issues alongside over-reliance on hardcoded script-injected gaps. After refactoring:
+- `spec.gaps` remains repository-specific and agent-judged (6 clean PTP gaps: `javascript outside package roots`, `typescript outside package roots`, `python`, `architecture graph`, `edge-functions resolution` and `ai-api invocations`, with no `.specify`, shell-helper or test-file stack noise), while the *Data access* tables display factual `scripts/data_access.cjs` detector columns per query API and entrypoint.
+- Frontmatter parsing preserves nested `metadata` lists, block scalars, flow values and comments across refresh, and `validate` checks self-containment without rejecting repository script paths.
+- Committed bytecode is removed and `__pycache__/` is prevented via `sys.dont_write_bytecode = True` and a generated `.gitignore`.
+- Governing documents and structural source directories are fingerprinted for self-contained freshness.
 
-The `services` review run with no parent reachable still gives the same 27 candidates, with data-access status `covered` and no unmatched descriptors or unanalyzed languages. The PTP branch was squashed to one commit, `99f40f8`, so its history never contains bytecode.
+The `services`, `room-state` and `pages` review runs in a sanitized `env -i` environment with empty `HOME` and no parent reachable still give the same 27, 7 and 4 candidates, with data-access status `covered` and no unmatched descriptors or unanalyzed languages. The PTP branch is squashed to one commit, `f6917b4`, so its history never contains bytecode.

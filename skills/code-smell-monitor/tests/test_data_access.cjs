@@ -87,21 +87,31 @@ test('a descriptor that matches no call is partial coverage, not clean', () => {
   assert.deepEqual(result.findings, []);
 });
 
-test('non-JS/TS source in scope is reported as unanalyzed, not covered', () => {
+test('non-JS/TS source in scope is reported as unanalyzed, while stubs, shell helpers and tests stay covered', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'data-access-mixed-'));
   try {
     fs.mkdirSync(path.join(dir, 'src'));
     fs.writeFileSync(path.join(dir, 'src', 'page.ts'), "declare const supabase: any;\nexport const one = () => supabase.from('t').select('*').limit(1);\n");
+    fs.writeFileSync(path.join(dir, 'src', 'types.pyi'), "def f() -> int: ...\n");
+    fs.writeFileSync(path.join(dir, 'src', 'deploy.sh'), "#!/bin/sh\necho ok\n");
+    fs.writeFileSync(path.join(dir, 'src', 'test_aiService.py'), "pass\n");
+    // Only JS/TS + .pyi stub + .sh helper + Python test file -> still covered with empty unanalyzed_languages
+    const cleanScope = analyze(ts, dir, [path.join(dir, 'src', 'page.ts')], { scope: ['src'] });
+    assert.equal(cleanScope.status, 'covered');
+    assert.deepEqual(cleanScope.omissions.unanalyzed_languages, {});
+
+    // Add non-test non-JS/TS and component files (.py, .dart, .vue, .svelte, .astro) -> partial
     fs.writeFileSync(path.join(dir, 'src', 'job.py'), "db.table('t').select('*')\n");
-    fs.writeFileSync(path.join(dir, 'src', 'test_job.py'), "pass\n");
     fs.writeFileSync(path.join(dir, 'src', 'repo.dart'), "void main() {}\n");
     fs.writeFileSync(path.join(dir, 'src', 'Rooms.vue'), "<script>supabase.from('rooms').select('*')</script>\n");
+    fs.writeFileSync(path.join(dir, 'src', 'Card.svelte'), "<script>supabase.from('cards').select('*')</script>\n");
+    fs.writeFileSync(path.join(dir, 'src', 'Layout.astro'), "---\nsupabase.from('nav').select('*')\n---\n");
     fs.mkdirSync(path.join(dir, 'src', 'skills', 'x', 'scripts'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'src', 'skills', 'x', 'SKILL.md'), "---\nname: x\n---\n");
     fs.writeFileSync(path.join(dir, 'src', 'skills', 'x', 'scripts', 'tool.py'), "pass\n");
     const result = analyze(ts, dir, [path.join(dir, 'src', 'page.ts')], { scope: ['src'] });
     assert.equal(result.status, 'partial');
-    assert.deepEqual(result.omissions.unanalyzed_languages, { dart: 1, python: 1, vue: 1 });
+    assert.deepEqual(result.omissions.unanalyzed_languages, { astro: 1, dart: 1, python: 1, svelte: 1, vue: 1 });
     assert.equal(analyze(ts, dir, [path.join(dir, 'src', 'page.ts')], { scope: ['src/page.ts'] }).status, 'covered');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -13,6 +13,8 @@ This is a **meta-skill**. Its main product is a **child skill**: a repository-ow
 
 Each child is **self-contained**. Bootstrap and refresh copy the analyzers and interpretation guides the child runs into its own `scripts/` and `references/`, and record their hashes. A child never calls, links to or requires this skill; it names this skill only as where its refresh comes from. This skill remains the source of those analyzers, the evidence and coverage semantics, and the versioned call contract.
 
+Scripts own the **predictable mechanics**: deterministic repository inventory and reference hints (`discover`), managed-block rendering and ownership protection (`render`), self-contained input and structural freshness checks (`monitor_freshness.py`), core self-containment validation (`validate`), factual detector-capability columns, and honest runtime coverage statuses (`partial`, `incomplete`, `unavailable`). The agent owns **repository-specific judgment**: deciding scopes, evaluating authority of governing docs, selecting rules, and writing concise, repository-specific coverage `gaps` and `unknowns` in the spec.
+
 ## Choose a mode
 
 Pick the mode before any other step. Check for a child with `python3 <this-skill>/scripts/child_skill.py discover --repo .`, which lists `existing_children` and `writable`.

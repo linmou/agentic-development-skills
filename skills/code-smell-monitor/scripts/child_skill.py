@@ -31,8 +31,9 @@ sys.dont_write_bytecode = True
 UPSTREAM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from monitor_freshness import (  # noqa: E402  shared with generated children, which carry a copy
-    ANALYZER_PATTERNS, DECISION_DIRS, EXTENSIONS, INSTRUCTION_FILES, INVENTORY_SCHEMA, LOCKFILES, MANAGED_RE,
-    MANIFESTS, PACKAGE_JSON_TOOLS, PYPROJECT_TOOLS, SCHEMA, SCRIPT_KEYS, SKILLS_DIRS, SKIP_DIRS, SUPPORTED_STACKS,
+    ANALYZER_PATTERNS, AUXILIARY_SCRIPT_EXTENSIONS, DECISION_DIRS, EXTENSIONS, INSTRUCTION_FILES, INVENTORY_SCHEMA,
+    JS_TS_EXTENSIONS, LOCKFILES, MANAGED_RE, MANIFESTS, PACKAGE_JSON_TOOLS, PYPROJECT_TOOLS, SCHEMA, SCRIPT_KEYS,
+    SKILLS_DIRS, SKIP_DIRS, SUPPORTED_STACKS, TEST_FILE_RE, TYPE_STUB_EXTENSIONS,
     discover, discovery_digest, freshness, is_git, list_files, manifest_kind, owning_root, read_frontmatter, rel, sha,
 )
 GENERATOR = "code-smell-monitor child_skill.py"
@@ -110,8 +111,6 @@ def upstream_version() -> str:
 # ---------------------------------------------------------------- discovery
 
 def draft_spec(inventory: dict[str, Any]) -> dict[str, Any]:
-    gaps = [{"area": f"stack {item}", "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage."}
-            for item in inventory["unsupported"]]
     packages = []
     for package in inventory["packages"]:
         if not package["supported"]:
@@ -122,14 +121,6 @@ def draft_spec(inventory: dict[str, Any]) -> dict[str, Any]:
             "architecture": False,
             "scopes": [{"name": "package", "paths": [package["root"]], "purpose": "TODO: replace with the smallest meaningful review scopes"}],
         })
-    if not inventory["packages"]:
-        gaps.append({"area": "package roots", "reason": "No package manifest found; select scopes manually."})
-    for kind, entry in inventory.get("unowned_sources", {}).items():
-        gaps.append({"area": f"{kind} outside package roots",
-                     "reason": f"{entry['files']} files in {', '.join(entry['dirs'])} belong to no package manifest; "
-                               "the scope commands do not cover them."})
-    if not inventory["analyzer_configs"]:
-        gaps.append({"area": "analyzer configuration", "reason": "No repository analyzer configuration found; bundled defaults only."})
     return {
         "schema": SCHEMA, "repo_name": inventory["repo_name"],
         "skills_dir": inventory["proposed_skills_dir"] or ".agents/skills",
@@ -137,7 +128,7 @@ def draft_spec(inventory: dict[str, Any]) -> dict[str, Any]:
         "analyzers": [{"name": item["analyzer"], "config": item["path"], "package": item["package"],
                        "use": "TODO: how reviews use this configuration"} for item in inventory["analyzer_configs"]],
         "rules": [], "constraints": [], "data_access": {"query_apis": [], "entrypoints": []},
-        "detectors": [], "gaps": gaps,
+        "detectors": [], "gaps": [],
         "unknowns": ["Governing decisions not yet assessed: read instruction and decision candidates before adding constraints."],
     }
 
@@ -325,6 +316,7 @@ def query_descriptors(spec: dict[str, Any], package: dict[str, Any]) -> dict[str
 
 
 JS_STACKS = {"javascript", "typescript"}
+JS_EXTENSIONS = tuple(sorted(JS_TS_EXTENSIONS))
 
 
 def owning_package(spec: dict[str, Any], path: str) -> dict[str, Any] | None:
@@ -336,81 +328,133 @@ def owning_package(spec: dict[str, Any], path: str) -> dict[str, Any] | None:
     return best
 
 
+def local_data_access_covered(spec: dict[str, Any], package: dict[str, Any]) -> bool:
+    return any("data_access" in item.get("categories", [])
+               and (not item.get("packages") or package["root"] in item["packages"])
+               for item in spec.get("detectors", []))
+
+
 def entrypoint_analyzed(spec: dict[str, Any], path: str) -> bool:
     package = owning_package(spec, path)
-    return bool(package and query_descriptors(spec, package) and path.endswith(JS_EXTENSIONS))
+    if not package:
+        return False
+    if local_data_access_covered(spec, package):
+        return True
+    return bool(query_descriptors(spec, package) and path.endswith(JS_EXTENSIONS))
 
 
-def data_access_gaps(spec: dict[str, Any]) -> list[dict[str, str]]:
-    """Generated gaps: data access the copied detector cannot analyze. The detector is JS/TS only."""
-    data = spec.get("data_access") or {}
-    apis = data.get("query_apis", [])
-    if not apis and not data.get("entrypoints"):
-        return []
-    gaps = []
-    for api in apis:
-        if not api.get("descriptor"):
-            gaps.append({"area": f"data access: {api['name']}",
-                         "reason": "No descriptor; the data-access detector does not analyze this query API."})
-    roots = {package["root"] for package in spec.get("packages", [])}
-    for api in apis:
-        for root in api.get("packages", []):
-            if root in roots and not JS_STACKS & set(next(p for p in spec["packages"] if p["root"] == root).get("stacks", [])):
-                gaps.append({"area": f"data access: {api['name']} in {root}",
-                             "reason": "The data-access detector analyzes JS/TS only; this package's queries are not analyzed."})
-    for package in spec.get("packages", []):
-        if not JS_STACKS & set(package.get("stacks", [])) and not any(package["root"] in api.get("packages", []) for api in apis):
-            gaps.append({"area": f"data access in {package['root']}",
-                         "reason": f"The data-access detector analyzes JS/TS only; {', '.join(package.get('stacks', []))} "
-                                   "query paths in this package are not analyzed."})
-    for package in spec.get("packages", []):
-        others = sorted(set(package.get("discovered_stacks", package.get("stacks", []))) - JS_STACKS - {"sql"})
-        if JS_STACKS & set(package.get("stacks", [])) and others and query_descriptors(spec, package):
-            gaps.append({"area": f"data access in {package['root']} ({', '.join(others)})",
-                         "reason": "This package also holds non-JS/TS source; the data-access detector analyzes only its "
-                                   "JS/TS files and reports the rest as unanalyzed."})
-    for entry in data.get("entrypoints", []):
-        uncovered = [path for path in entry.get("paths", []) if not entrypoint_analyzed(spec, path)]
-        if uncovered:
-            reasons = []
-            for path in uncovered:
-                package = owning_package(spec, path)
-                if package and query_descriptors(spec, package):
-                    reasons.append(f"{path} is not a JS/TS file, which is all the data-access detector reads")
-                else:
-                    reasons.append(f"{path} is in no package the data-access detector analyzes")
-            gaps.append({"area": f"data access entrypoint {entry['name']}", "reason": "; ".join(reasons) + "."})
-    return gaps
+def query_api_detector_label(spec: dict[str, Any], api: dict[str, Any]) -> str:
+    target_pkgs = [package for package in spec.get("packages", [])
+                   if not api.get("packages") or package["root"] in api["packages"]]
+    js_roots = [package["root"] for package in target_pkgs
+                if api.get("descriptor") and (JS_STACKS & set(package.get("stacks", [])))]
+    local_roots = [package["root"] for package in target_pkgs if local_data_access_covered(spec, package)]
+    if js_roots:
+        non_js = [package["root"] for package in target_pkgs
+                  if not (JS_STACKS & set(package.get("stacks", []))) and not local_data_access_covered(spec, package)]
+        suffix = f"; {', '.join(non_js)} unanalyzed (non-JS/TS)" if non_js else ""
+        return f"scripts/data_access.cjs ({', '.join(js_roots)}){suffix}"
+    if local_roots:
+        return f"local detector ({', '.join(local_roots)})"
+    if api.get("descriptor"):
+        return "none (JS/TS detector only)"
+    return "none (no descriptor)"
 
 
-JS_EXTENSIONS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+def gap_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Reference coverage-gap candidates from discovery and data-access hints.
 
-
-def discovery_gaps(spec: dict[str, Any], inventory: dict[str, Any]) -> list[dict[str, str]]:
-    """Generated gaps from the repository itself, so a spec that omits them cannot hide them."""
-    gaps = []
+    Surfaced in `discover` output and as non-blocking `render` warnings when unmentioned; never
+    force-injected into SKILL.md, because the agent owns repo-specific gap selection and wording.
+    """
+    gaps: list[dict[str, Any]] = []
     for item in inventory.get("unsupported", []):
+        root, _, lang = item.partition(":")
+        tokens = [t.lower() for t in (root, lang) if t and t != "."] or [item.lower()]
         gaps.append({"area": f"stack {item}",
-                     "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage."})
+                     "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage.",
+                     "match_tokens": tokens})
+    if spec is None and not inventory.get("packages"):
+        gaps.append({"area": "package roots", "reason": "No package manifest found; select scopes manually.",
+                     "match_tokens": ["package roots"]})
     for kind, entry in inventory.get("unowned_sources", {}).items():
         gaps.append({"area": f"{kind} outside package roots",
-                     "reason": f"Files in {', '.join(entry['dirs'])} belong to no package manifest; the scope commands do not cover them."})
+                     "reason": f"{entry['files']} files in {', '.join(entry['dirs'])} belong to no package manifest; "
+                               "the scope commands do not cover them.",
+                     "match_tokens": [kind.lower()]})
+    if spec is None and not inventory.get("analyzer_configs"):
+        gaps.append({"area": "analyzer configuration",
+                     "reason": "No repository analyzer configuration found; bundled defaults only.",
+                     "match_tokens": ["analyzer"]})
+    catalog = [folder for folder in inventory.get("skill_folders_excluded", []) if not folder.startswith(".")]
+    if catalog:
+        roots = sorted({folder.split("/")[0] for folder in catalog})
+        gaps.append({"area": "skill folders",
+                     "reason": f"{len(catalog)} skill folder(s) under {', '.join(roots)} "
+                               "are skipped by discovery; review them as code only through an explicit scope.",
+                     "match_tokens": ["skill"]})
+    if spec is None:
+        return gaps
     listed = {package["root"] for package in spec.get("packages", [])}
     for package in inventory.get("packages", []):
         if package["supported"] and package["root"] not in listed:
             gaps.append({"area": f"package {package['root']}",
-                         "reason": "Discovered package root with a supported stack that no scope covers."})
-    unclassified = inventory.get("unclassified_extensions", {})
-    if unclassified:
-        gaps.append({"area": "unclassified file types",
-                     "reason": f"{', '.join(sorted(unclassified))} files are neither known source nor known non-source; "
-                               "no analyzer covers them. Classify them before trusting coverage."})
-    catalog = [folder for folder in inventory.get("skill_folders_excluded", []) if not folder.startswith(".")]
-    if catalog:
-        gaps.append({"area": "skill folders",
-                     "reason": f"{len(catalog)} skill folder(s) under {', '.join(sorted({f.split('/')[0] for f in catalog}))} "
-                               "are skipped by discovery; review them as code only through an explicit scope."})
+                         "reason": "Discovered package root with a supported stack that no scope covers.",
+                         "match_tokens": [package["root"].lower()]})
+    discovered = {package["root"]: package["stacks"] for package in inventory.get("packages", [])}
+    data = spec.get("data_access") or {}
+    apis = data.get("query_apis", [])
+    if apis or data.get("entrypoints"):
+        for api in apis:
+            if not api.get("descriptor"):
+                gaps.append({"area": f"data access: {api['name']}",
+                             "reason": "No descriptor; the bundled data-access detector does not analyze this query API.",
+                             "match_tokens": [api["name"].lower()]})
+            else:
+                for root in api.get("packages", []):
+                    pkg = next((p for p in spec.get("packages", []) if p["root"] == root), None)
+                    if pkg and not (JS_STACKS & set(pkg.get("stacks", []))) and not local_data_access_covered(spec, pkg):
+                        gaps.append({"area": f"data access: {api['name']} in {root}",
+                                     "reason": "The bundled data-access detector analyzes JS/TS only; this package's queries are not analyzed.",
+                                     "match_tokens": [api["name"].lower(), *( [root.lower()] if root != "." else [] )]})
+        for package in spec.get("packages", []):
+            if local_data_access_covered(spec, package):
+                continue
+            if not (JS_STACKS & set(package.get("stacks", []))):
+                stacks_list = package.get("stacks", [])
+                tokens = [s.lower() for s in stacks_list] + ([package["root"].lower()] if package["root"] != "." else [])
+                gaps.append({"area": f"data access in {package['root']}",
+                             "reason": f"The bundled data-access detector analyzes JS/TS only; {', '.join(stacks_list)} "
+                                       "query paths in this package are not analyzed.",
+                             "match_tokens": tokens or ["data access"]})
+            else:
+                others = sorted(set(discovered.get(package["root"], package.get("stacks", []))) - JS_STACKS - {"sql"})
+                if others and query_descriptors(spec, package):
+                    tokens = [s.lower() for s in others] + ([package["root"].lower()] if package["root"] != "." else [])
+                    gaps.append({"area": f"data access in {package['root']} ({', '.join(others)})",
+                                 "reason": "Non-test non-JS/TS source exists in this package; bundled data_access.cjs "
+                                           "analyzes JS/TS only and marks non-JS/TS files in a reviewed scope partial.",
+                                 "match_tokens": tokens})
+        for entry in data.get("entrypoints", []):
+            uncovered = [path for path in entry.get("paths", []) if not entrypoint_analyzed(spec, path)]
+            if uncovered:
+                gaps.append({"area": f"data access entrypoint {entry['name']}",
+                             "reason": f"{', '.join(uncovered)} is not covered by a configured data-access detector.",
+                             "match_tokens": [entry["name"].lower(), *(p.lower() for p in uncovered)]})
     return gaps
+
+
+def unmentioned_gap_warnings(inventory: dict[str, Any], spec: dict[str, Any]) -> list[str]:
+    recorded_text = " ".join(f"{item.get('area', '')} {item.get('reason', '')}".lower() for item in spec.get("gaps", []))
+    warnings: list[str] = []
+    for candidate in gap_candidates(inventory, spec):
+        area = candidate["area"]
+        tokens = candidate.get("match_tokens", [])
+        if area.lower() in recorded_text or (tokens and any(token in recorded_text for token in tokens)
+                                             and all(token in recorded_text for token in tokens[:1])):
+            continue
+        warnings.append(f"candidate coverage gap not mentioned in spec.gaps (review with repo judgment): {area} — {candidate['reason']}")
+    return warnings
 
 
 def package_detectors(spec: dict[str, Any], package: dict[str, Any]) -> list[dict[str, Any]]:
@@ -563,9 +607,10 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
     apis, entries = data.get("query_apis", []), data.get("entrypoints", [])
     text = "## Data access\n\n"
     if apis:
-        text += "Query APIs:\n\n" + table(["name", "call shape", "bounds", "pagination", "sources"],
-                                          [[api["name"], f"`{api['call']}`", api.get("bounds"), api.get("pagination"),
-                                            api["sources"]] for api in apis])
+        text += "Query APIs:\n\n" + table(
+            ["name", "call shape", "bounds", "pagination", "data-access detector", "sources"],
+            [[api["name"], f"`{api['call']}`", api.get("bounds"), api.get("pagination"),
+              query_api_detector_label(spec, api), api["sources"]] for api in apis])
     if entries:
         text += "\nEntrypoints whose load paths matter for over-fetching, client-side pagination, N+1 and repeated reads:\n\n"
         text += table(["entrypoint", "paths", "data-access detector", "notes"],
@@ -584,9 +629,10 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
     blocks["data-access"] = text
     detectors = spec.get("detectors", [])
     shared_roots = [package["root"] for package in spec["packages"] if query_descriptors(spec, package)]
-    shared = ("The `data-access` detector (`scripts/data_access.cjs`) runs with the *Data access* query-API descriptors "
-              f"for {', '.join(f'`{root}`' for root in shared_roots)}; it was fixture-tested in `code-smell-monitor` "
-              "before it was copied.\n\n") if shared_roots else ""
+    shared = ("The `data-access` detector (`scripts/data_access.cjs`) runs on JS/TS ASTs only with the *Data access* "
+              f"query-API descriptors for {', '.join(f'`{root}`' for root in shared_roots)}; non-test non-JS/TS source "
+              "files or unmatched descriptors in a reviewed scope are reported as `partial`. It was fixture-tested in "
+              "`code-smell-monitor` before it was copied.\n\n") if shared_roots else ""
     blocks["detectors"] = "## Local detectors\n\n" + shared + (
         "Scope commands pass the package's manifest with `--local-detectors`. Check them against their fixtures with "
         f"`python3 {child}/scripts/local_detectors.py --manifest {child}/detectors/<package>.json --base .`.\n\n"
@@ -597,12 +643,10 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
         + "\nA local detector that fails or is missing makes coverage `incomplete`.\n"
         if detectors else "No project-local detectors.\n")
     gaps = list(spec.get("gaps", []))
-    for gap in discovery_gaps(spec, inventory) + data_access_gaps(spec):
-        if gap["area"] not in {item["area"] for item in gaps}:
-            gaps.append(gap)
     unknowns = spec.get("unknowns", [])
     blocks["coverage"] = "## Coverage gaps and unknowns\n\nCarry every entry touching the reviewed scope into the report.\n\n" + (
-        table(["area", "reason"], [[gap["area"], gap["reason"]] for gap in gaps]) if gaps else "No coverage gaps recorded.\n") + (
+        table(["area", "reason"], [[gap["area"], gap["reason"]] for gap in gaps])
+        if gaps else "No repository-specific coverage gaps recorded in spec; consult the Data access detector columns and per-scope runtime coverage status (`partial` / `incomplete` / `unavailable`) rather than treating unanalyzed stacks as clean.\n") + (
         "\nUnknowns:\n\n" + "\n".join(f"- {item}" for item in unknowns) + "\n" if unknowns else "")
     inputs = inputs_by_block(spec, repo)
     listed = sorted({path for paths in inputs.values() for path in paths})
@@ -630,13 +674,29 @@ def compose_new(spec: dict[str, Any], blocks: dict[str, str]) -> str:
 
 
 def _entries(lines: list[str], indent: str = "") -> list[list[Any]]:
-    """Group frontmatter lines into [key, lines] entries at one indentation level; other lines stay attached."""
+    """Group frontmatter lines into [key, lines] entries at one indentation level; comments and continuations stay attached."""
     entries: list[list[Any]] = []
+    in_scalar_indent: int | None = None
     for line in lines:
+        stripped = line.strip()
+        cur_indent = len(line) - len(line.lstrip(" \t"))
+        if in_scalar_indent is not None:
+            if not stripped or cur_indent > in_scalar_indent:
+                entries[-1][1].append(line)
+                continue
+            in_scalar_indent = None
+        if stripped.startswith("#") and cur_indent <= len(indent):
+            entries.append([None, [line]])
+            continue
         body = line[len(indent):] if line.startswith(indent) else None
-        starts = body is not None and body[:1] not in ("", " ", "\t", "-") and ":" in body
+        starts = (body is not None and body[:1] not in ("", " ", "\t", "-", "#")
+                  and not body.lstrip().startswith("#") and ":" in body)
         if starts:
-            entries.append([body.split(":", 1)[0].strip(), [line]])
+            key, _, val = body.partition(":")
+            entries.append([key.strip(), [line]])
+            val_clean = val.split("#", 1)[0].strip() if val.strip().startswith(("|", ">")) else val.strip()
+            if re.match(r"^[|>][+-]?\d*$", val_clean):
+                in_scalar_indent = cur_indent
         elif entries:
             entries[-1][1].append(line)
         else:
@@ -644,26 +704,50 @@ def _entries(lines: list[str], indent: str = "") -> list[list[Any]]:
     return entries
 
 
-class FrontmatterError(ValueError):
-    pass
+def _meta_entries(lines: list[str]) -> list[list[Any]]:
+    entries: list[list[Any]] = []
+    in_scalar_indent: int | None = None
+    for line in lines:
+        stripped = line.strip()
+        cur_indent = len(line) - len(line.lstrip(" \t"))
+        if in_scalar_indent is not None:
+            if not stripped or cur_indent > in_scalar_indent:
+                entries[-1][1].append(line)
+                continue
+            in_scalar_indent = None
+        if stripped.startswith("#"):
+            entries.append([None, [line]])
+            continue
+        starts = bool(stripped) and not stripped.startswith(("-", "#")) and ":" in stripped
+        if starts:
+            key, _, val = stripped.partition(":")
+            entries.append([key.strip(), [line]])
+            val_clean = val.split("#", 1)[0].strip() if val.strip().startswith(("|", ">")) else val.strip()
+            if re.match(r"^[|>][+-]?\d*$", val_clean):
+                in_scalar_indent = cur_indent
+        elif entries:
+            entries[-1][1].append(line)
+        else:
+            entries.append([None, [line]])
+    return entries
 
 
-def _scalar_with_children(lines: list[str]) -> bool:
-    """A key with an inline value and deeper lines below it, other than a YAML block scalar (| or >)."""
-    value = lines[0].split(":", 1)[1].strip()
-    return bool(value) and not value.startswith(("|", ">")) and any(line.strip() for line in lines[1:])
+def _is_csm_req(value: str) -> bool:
+    token = value.strip().strip("'\"")
+    return token == "code-smell-monitor" or token.startswith("code-smell-monitor@")
 
 
 def frontmatter_text(spec: dict[str, Any], existing: str) -> str:
-    """Regenerate name, description and metadata.generated-by; keep every other line exactly as written."""
+    """Regenerate name, description and metadata.generated-by; keep other keys, comments and formatting intact."""
     name = skill_name(spec)
     description = (f"Repository-specific code smell monitoring for {spec['repo_name']}. Use for scoped code quality, "
                    "redundant code or execution, data-access, dependency and architecture smell review in this "
                    "repository, using its own copied analyzers with this repository's package roots, rule selection "
                    "and constraints.")
+    norm = existing.replace("\r\n", "\n")
     raw: list[str] = []
-    if existing.startswith("---\n") and existing.find("\n---\n", 4) >= 0:
-        raw = existing[4:existing.find("\n---\n", 4)].splitlines()
+    if norm.startswith("---\n") and norm.find("\n---\n", 4) >= 0:
+        raw = norm[4:norm.find("\n---\n", 4)].splitlines()
     out = [f"name: {name}", f"description: {description}"]
     generated = f"generated-by: {GENERATOR} ({SCHEMA})"
     meta_block: list[str] | None = None
@@ -673,27 +757,39 @@ def frontmatter_text(spec: dict[str, Any], existing: str) -> str:
         if key != "metadata":
             out += lines
             continue
-        if lines[0].split(":", 1)[1].strip():
-            raise FrontmatterError("metadata is an inline map; write it as an indented block so generated-by can be added")
+        inline_val = lines[0].split(":", 1)[1].strip()
+        if inline_val and not inline_val.startswith("#"):
+            parsed = read_frontmatter(f"---\nmetadata: {inline_val}\n---\n")[0].get("metadata", {})
+            kept_inline: list[str] = []
+            for k, v in (parsed.items() if isinstance(parsed, dict) else []):
+                if k == "generated-by":
+                    continue
+                if k == "requires":
+                    vals = [x for x in (v if isinstance(v, list) else [v]) if x and not _is_csm_req(str(x))]
+                    if vals:
+                        kept_inline.append(f"  requires: {', '.join(str(x) for x in vals)}")
+                    continue
+                kept_inline.append(f"  {k}: {v}")
+            meta_block = ["metadata:", *kept_inline, f"  {generated}"]
+            continue
         body = lines[1:]
-        indent = next((line[:len(line) - len(line.lstrip())] for line in body if line.strip()), "  ")
+        indent = next((line[:len(line) - len(line.lstrip())] for line in body
+                       if line.strip() and not line.lstrip().startswith(("#", "-"))), "  ")
         kept: list[str] = []
-        for sub, sub_lines in _entries(body, indent):
-            if sub and _scalar_with_children(sub_lines):
-                raise FrontmatterError(f"metadata.{sub} has a value and more-indented lines below it; "
-                                       "use one indentation level for metadata keys")
+        for sub, sub_lines in _meta_entries(body):
             if sub == "generated-by":
                 continue
             if sub == "requires":
                 head = sub_lines[0].split(":", 1)[1].strip()
-                if head:
-                    values = [item.strip() for item in head.split(",") if item.strip()
-                              and not item.strip().startswith("code-smell-monitor@")]
+                if head and not head.startswith("#"):
+                    values = [item.strip() for item in head.strip("[]").split(",")
+                              if item.strip() and not _is_csm_req(item)]
                     if values:
                         kept.append(f"{indent}requires: {', '.join(values)}")
                 else:
-                    items = [line for line in sub_lines[1:] if "code-smell-monitor@" not in line]
-                    if items:
+                    items = [line for line in sub_lines[1:]
+                             if not (line.strip().startswith("- ") and _is_csm_req(line.strip()[2:]))]
+                    if any(line.strip().startswith("- ") for line in items):
                         kept += [sub_lines[0], *items]
                 continue
             kept += sub_lines
@@ -752,7 +848,8 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
     if errors:
         return {"status": "error", "errors": errors}
     version = upstream_version()
-    inventory = discover(repo)
+    target_rel = rel(target.resolve(), repo.resolve()) if target.resolve().is_relative_to(repo.resolve()) else None
+    inventory = discover(repo, extra_skill_folders=(target_rel,) if target_rel else ())
     blocks = render_blocks(spec, repo, version, inventory)
     skill_path, provenance_path = target / "SKILL.md", target / "provenance.json"
     recorded: dict[str, str] = {}
@@ -784,10 +881,8 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
         warnings += [f"restored missing block {block}" for block in appended]
     else:
         existing, body = "", compose_new(spec, blocks)
-    try:
-        skill_text = frontmatter_text(spec, existing) + "\n" + body.lstrip("\n")
-    except FrontmatterError as exc:
-        return {"status": "error", "errors": [f"{skill_path}: {exc}"]}
+    warnings += unmentioned_gap_warnings(inventory, spec)
+    skill_text = frontmatter_text(spec, existing) + "\n" + body.lstrip("\n")
     inputs = inputs_by_block(spec, repo)
     all_inputs = sorted({path for paths in inputs.values() for path in paths})
     generated = {f"detectors/{name}": dumps(manifest) for name, manifest in detector_manifests(spec).items()}
@@ -857,7 +952,8 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
     skill = child / "SKILL.md"
     if not skill.is_file():
         return {"valid": False, "errors": [f"{skill} missing"], "warnings": []}
-    front, body = read_frontmatter(skill.read_text())
+    raw_text = skill.read_text()
+    front, body = read_frontmatter(raw_text)
     name = front.get("name")
     if name != child.name:
         errors.append(f"frontmatter name {name!r} must equal directory name {child.name!r}")
@@ -869,14 +965,19 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
     if not isinstance(description, str) or not description or len(description) > 1024:
         errors.append("description required, at most 1024 characters")
     meta = front.get("metadata") if isinstance(front.get("metadata"), dict) else {}
-    if "code-smell-monitor@" in str(meta.get("requires", "")):
+    reqs = meta.get("requires", [])
+    req_items = reqs if isinstance(reqs, list) else ([reqs] if reqs else [])
+    if any(_is_csm_req(str(item)) for item in req_items):
         errors.append("metadata.requires must not declare code-smell-monitor; children are self-contained")
-    text = skill.read_text()
+    text = raw_text.replace("\r\n", "\n")
     if "CODE_SMELL_MONITOR_HOME" in text:
         errors.append("SKILL.md must not resolve another skill's files (CODE_SMELL_MONITOR_HOME)")
     child_rel = rel(child.resolve(), repo.resolve()) if child.resolve().is_relative_to(repo.resolve()) else None
-    parent_ref = re.compile(r"(?<![\w-])code-smell-monitor/(scripts|references|contract\.json|SKILL\.md)")
-    script_ref = re.compile(r"([^\s`'\"(]*)\bscripts/[\w.-]+\.(?:py|cjs|mjs|js)\b")
+    parent_ref = re.compile(
+        r"(?<![.\w-])code-smell-monitor/(?:(?:scripts|references|evals|tests)(?=/|[\s`'\"()]|$)|(?:contract\.json|SKILL\.md)\b)"
+    )
+    copied_pat = "|".join(re.escape(item) for item in COPIED_SCRIPTS)
+    copied_script_ref = re.compile(r"([^\s`'\"(]+)\bscripts/(?:" + copied_pat + r")\b")
     upstream_paths = {str(UPSTREAM), str(UPSTREAM.resolve())}
     own_files = [skill, *((child / "detectors").rglob("*") if (child / "detectors").is_dir() else [])]
     for path in own_files:
@@ -884,25 +985,20 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
             content = path.read_text(errors="replace")
             if parent_ref.search(content) or any(item in content for item in upstream_paths):
                 errors.append(f"{path.relative_to(child)} refers to the code-smell-monitor skill's files; children use only their own copies")
-            for match in script_ref.finditer(content):
+            for match in copied_script_ref.finditer(content):
                 prefix = match.group(1)
                 if prefix and not (child_rel and prefix == f"{child_rel}/") and prefix not in ("./", "{scripts}/"):
                     errors.append(f"{path.relative_to(child)} runs `{match.group(0)}`, which is not this child's own script")
     seen_keys: dict[str, int] = {}
-    if skill.read_text().startswith("---\n"):
-        raw = skill.read_text()[4:skill.read_text().find("\n---\n", 4)].splitlines()
+    if text.startswith("---\n") and text.find("\n---\n", 4) >= 0:
+        raw = text[4:text.find("\n---\n", 4)].splitlines()
         for key, lines in _entries(raw):
-            seen_keys[key] = seen_keys.get(key, 0) + 1
-            if key == "metadata":
-                meta_body = lines[1:]
-                indent = next((line[:len(line) - len(line.lstrip())] for line in meta_body if line.strip()), "  ")
-                if any(line.strip() and not line.startswith(indent) for line in meta_body):
-                    errors.append("frontmatter metadata mixes indentation levels")
-                entries = _entries(meta_body, indent)
-                subs = [sub for sub, _ in entries]
-                if any(sub and _scalar_with_children(lines_) for sub, lines_ in entries):
-                    errors.append("frontmatter metadata mixes indentation levels")
-                errors += [f"frontmatter metadata.{sub} appears more than once" for sub in set(subs) if subs.count(sub) > 1]
+            if key:
+                seen_keys[key] = seen_keys.get(key, 0) + 1
+            inline_meta = lines[0].split(":", 1)[1].strip() if key == "metadata" else ""
+            if key == "metadata" and (not inline_meta or inline_meta.startswith("#")):
+                subs = [sub for sub, _ in _meta_entries(lines[1:]) if sub]
+                errors += [f"frontmatter metadata.{sub} appears more than once" for sub in sorted(set(subs)) if subs.count(sub) > 1]
     errors += [f"frontmatter key {key} appears more than once" for key, count in seen_keys.items() if key and count > 1]
     if (child / "scripts" / "__pycache__").exists():
         warnings.append("scripts/__pycache__ exists; remove it (generated .gitignore keeps it out of version control)")
@@ -989,7 +1085,8 @@ def main(argv: list[str] | None = None) -> int:
         print(dumps({"status": "error", "errors": [f"{repo} is not a directory"]}), end="")
         return 2
     if args.command == "discover":
-        inventory = discover(repo)
+        inventory = {**discover(repo)}
+        inventory["gap_candidates"] = gap_candidates(inventory)
         if args.draft_spec:
             args.draft_spec.parent.mkdir(parents=True, exist_ok=True)
             args.draft_spec.write_text(dumps(draft_spec(inventory)))

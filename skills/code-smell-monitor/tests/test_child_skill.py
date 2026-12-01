@@ -62,6 +62,8 @@ def full_spec(repo: Path) -> dict:
     spec["data_access"] = {"query_apis": [{"name": "db", "call": "db.from(table).select()", "bounds": ["limit"],
                                            "sources": ["web/src/services/db.ts"]}],
                            "entrypoints": [{"name": "Home", "paths": ["web/src/pages/Home.tsx"]}]}
+    spec["gaps"] = [{"area": "stack tools:go",
+                     "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage."}]
     spec["unknowns"] = []
     return spec
 
@@ -102,7 +104,9 @@ class ChildSkillTests(unittest.TestCase):
         self.assertIn("docs/adr", inventory["decision_dir_candidates"])
         draft = child_skill.draft_spec(inventory)
         self.assertEqual([item["root"] for item in draft["packages"]], [".", "web"])
-        self.assertTrue(any("tools:go" in gap["area"] for gap in draft["gaps"]))
+        self.assertEqual(draft["gaps"], [])
+        candidates = [gap["area"] for gap in child_skill.gap_candidates(inventory)]
+        self.assertIn("stack tools:go", candidates)
 
     def test_code_under_a_skills_directory_is_inventoried_unless_it_is_a_skill(self):
         write(self.repo / "skills/billing/package.json", "{}")
@@ -128,7 +132,7 @@ class ChildSkillTests(unittest.TestCase):
         self.assertTrue({("web/package.json", "eslint"), ("web/package.json", "knip")} <= analyzers)
         self.assertEqual(inventory["unowned_sources"]["python"], {"files": 1, "dirs": ["src"]})
         self.assertEqual(inventory["unowned_sources"]["typescript"], {"files": 1, "dirs": ["scripts"]})
-        gaps = [gap["area"] for gap in child_skill.draft_spec(inventory)["gaps"]]
+        gaps = [gap["area"] for gap in child_skill.gap_candidates(inventory)]
         self.assertIn("python outside package roots", gaps)
 
     def test_render_is_valid_and_self_contained(self):
@@ -324,21 +328,39 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual(self.render()["status"], "ok")
         self.assertEqual(skill.read_text(), text)
 
-    def test_data_access_outside_js_packages_is_a_generated_gap(self):
+    def test_agent_owned_gaps_factual_detector_columns_and_advisory_warnings(self):
         self.spec["data_access"]["query_apis"][0]["descriptor"] = {"entry": {"methods": ["from"]}, "read": ["select"]}
         self.spec["data_access"]["query_apis"].append({"name": "orm", "call": "db.table(t)", "sources": ["src/demo/api.py"],
                                                        "packages": ["."], "descriptor": {"entry": {"methods": ["table"]}}})
         self.spec["data_access"]["query_apis"].append({"name": "raw", "call": "cursor.execute(sql)", "sources": ["src/demo/api.py"]})
         self.spec["data_access"]["entrypoints"].append({"name": "api", "paths": ["src/demo/api.py"]})
-        self.assertEqual(self.render()["status"], "ok")
+        self.spec["gaps"] = []
+        result = self.render()
+        self.assertEqual(result["status"], "ok")
+        warnings_text = "\n".join(result["warnings"])
+        for expected_area in ("stack tools:go", "data access: orm in .", "data access: raw", "data access entrypoint api"):
+            self.assertIn(expected_area, warnings_text)
         text = (self.child / "SKILL.md").read_text()
         coverage = text[text.index("managed=coverage"):text.index("csm:end managed=coverage")]
-        self.assertIn("data access: orm in .", coverage)
-        self.assertIn("data access: raw", coverage)
-        self.assertIn("data access entrypoint api", coverage)
+        self.assertIn("No repository-specific coverage gaps recorded in spec", coverage)
+        self.assertNotIn("| stack tools:go |", coverage)
         self.assertNotIn("cover the selected rules", text)
+        self.assertIn("| db | `db.from(table).select()` | limit | — | scripts/data_access.cjs (web); . unanalyzed (non-JS/TS) |", text)
+        self.assertIn("| orm | `db.table(t)` | — | — | none (JS/TS detector only) |", text)
+        self.assertIn("| raw | `cursor.execute(sql)` | — | — | none (no descriptor) |", text)
         self.assertIn("| api | src/demo/api.py | no (see coverage gaps) |", text)
         self.assertIn("| Home | web/src/pages/Home.tsx | yes |", text)
+        # Once the agent records repo-specific gaps in spec.gaps, warnings disappear and SKILL.md renders only spec.gaps
+        self.spec["gaps"] = [
+            {"area": "go CLI in tools", "reason": "tools/ uses Go; run go vet separately."},
+            {"area": "python orm & raw SQL in api", "reason": "src/demo/api.py (orm, raw, api entrypoint) is Python outside JS/TS data_access.cjs."},
+        ]
+        refreshed = self.render()
+        self.assertEqual(refreshed["warnings"], [])
+        updated_cov = (self.child / "SKILL.md").read_text().split("managed=coverage")[1]
+        self.assertIn("| go CLI in tools |", updated_cov)
+        self.assertIn("| python orm & raw SQL in api |", updated_cov)
+        self.assertNotIn("| stack tools:go |", updated_cov)
 
     def test_frontmatter_lists_and_unknown_keys_survive_refresh_verbatim(self):
         self.render()
@@ -356,10 +378,14 @@ class ChildSkillTests(unittest.TestCase):
         self.render()
         skill = self.child / "SKILL.md"
         clean = skill.read_text()
-        for reference in (f"python3 {HERE}/scripts/code_smell_monitor.py", "~/.agents/skills/code-smell-monitor/scripts/x.py"):
+        for reference in (f"python3 {HERE}/scripts/code_smell_monitor.py", "~/.agents/skills/code-smell-monitor/scripts/x.py",
+                          "See ~/.agents/skills/code-smell-monitor/evals/evals.json"):
             skill.write_text(clean + "\n" + reference + "\n")
             errors = child_skill.validate_child(self.repo, self.child)["errors"]
             self.assertTrue(any("refers to the code-smell-monitor skill" in error for error in errors), reference)
+        # Hidden report dir `.code-smell-monitor/evals-web-eval-web` must never be misread as parent `code-smell-monitor/evals`
+        skill.write_text(clean + "\n--out .code-smell-monitor/evals-web-eval-web\n")
+        self.assertTrue(child_skill.validate_child(self.repo, self.child)["valid"])
         skill.write_text(clean)
         write(self.child / "detectors/run.sh", "node ~/.claude/skills/code-smell-monitor/scripts/data_access.cjs\n")
         self.assertFalse(child_skill.validate_child(self.repo, self.child)["valid"])
@@ -405,65 +431,115 @@ class ChildSkillTests(unittest.TestCase):
         (self.child / "scripts/__pycache__").mkdir()
         self.assertIn("scripts/__pycache__", self.render()["removed"])
 
-    def test_mixed_stack_package_and_non_js_entrypoints_are_gaps(self):
+    def test_mixed_stack_package_and_repo_scripts_pass_validation(self):
         write(self.repo / "web/scripts/sync.py", "db.table('rooms').select('*').execute()\n")
+        write(self.repo / "scripts/deploy.py", "print('deploy')\n")
         self.spec["data_access"]["query_apis"][0]["descriptor"] = {"entry": {"methods": ["from"]}, "read": ["select"]}
         self.spec["data_access"]["entrypoints"].append({"name": "sync", "paths": ["web/scripts/sync.py"]})
-        self.render()
+        result = self.render()
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(any("data access in web (python)" in w for w in result["warnings"]))
+        self.assertTrue(any("data access entrypoint sync" in w for w in result["warnings"]))
         text = (self.child / "SKILL.md").read_text()
-        self.assertIn("data access in web (python)", text)
         self.assertIn("| sync | web/scripts/sync.py | no (see coverage gaps) |", text)
-        self.assertIn("data access entrypoint sync", text)
+        # Cite both web/scripts/sync.py and scripts/deploy.py in manual exceptions; validate_child must pass (AC1)
+        skill = self.child / "SKILL.md"
+        skill.write_text(text.replace(
+            "|---|---|---|---|---|---|\n<!-- csm:end manual=exceptions -->",
+            "|---|---|---|---|---|---|\n| EX1 | web/scripts/sync.py | manual | run via python3 scripts/deploy.py | ops | 2027 |\n<!-- csm:end manual=exceptions -->"
+        ))
+        validation = child_skill.validate_child(self.repo, self.child)
+        self.assertTrue(validation["valid"], validation)
 
     def without_root_package(self):
         (self.repo / "pyproject.toml").unlink()
         self.spec["packages"] = [package for package in self.spec["packages"] if package["root"] != "."]
         self.spec["analyzers"] = [item for item in self.spec["analyzers"] if item["config"] != "pyproject.toml"]
 
-    def test_discovery_gaps_survive_a_spec_that_omits_them(self):
+    def test_discover_cli_emits_gap_candidates_and_extension_counts(self):
         self.without_root_package()
-        self.spec["gaps"] = []
         write(self.repo / "admin/package.json", "{}")
         write(self.repo / "admin/index.ts", "export {};\n")
         write(self.repo / "skills/notes/SKILL.md", "---\nname: notes\ndescription: x\n---\n")
         write(self.repo / "loose/tool.ts", "export {};\n")
-        self.render()
-        coverage = (self.child / "SKILL.md").read_text().split("managed=coverage")[1]
+        proc = subprocess.run([sys.executable, str(HERE / "scripts/child_skill.py"), "discover", "--repo", str(self.repo)],
+                              capture_output=True, text=True, check=True)
+        payload = json.loads(proc.stdout)
+        self.assertIn(".ts", payload["extension_counts"])
+        areas = {item["area"] for item in payload["gap_candidates"]}
+        self.assertTrue({"stack tools:go", "skill folders", "typescript outside package roots"} <= areas, areas)
+        self.spec["gaps"] = []
+        result = self.render()
+        warn_text = "\n".join(result["warnings"])
         for area in ("stack tools:go", "package admin", "skill folders", "typescript outside package roots"):
-            self.assertIn(f"| {area} |", coverage)
+            self.assertIn(area, warn_text)
 
     def test_draft_placeholders_are_rejected(self):
         draft = child_skill.draft_spec(child_skill.discover(self.repo))
         errors = child_skill.validate_spec(draft, self.repo)
         self.assertTrue(any("replace the draft placeholder" in error for error in errors), errors)
 
-    def test_frontmatter_indentation_flow_maps_and_requires_lists(self):
+    def test_frontmatter_round_trip_nested_lists_comments_and_discovery(self):
         self.render()
         skill = self.child / "SKILL.md"
         body = skill.read_text().split("\n---\n", 1)[1]
-        skill.write_text("---\nname: x\ndescription: y\nmetadata:\n    owner: data-team\n    requires:\n"
-                         "      - other@^1.0.0\n      - code-smell-monitor@^1.1.0\n    generated-by: old\n---\n" + body)
+        # 1) Deeper-indented nested list + comment containing colon + block scalar with blank line
+        skill.write_text(
+            "---\nname: x\ndescription: >-\n  Scoped review: details\n\n  second para\n"
+            "# team note: preserve this comment\n"
+            "metadata:\n    owner: data-team # inline comment: ok\n    notes: |\n      line one: a\n\n      line two: b\n"
+            "    requires:\n      - other@^1.0.0\n      - code-smell-monitor@^1.1.0\n    generated-by: old\n---\n" + body
+        )
         self.assertEqual(self.render()["status"], "ok")
         text = skill.read_text()
-        self.assertIn("metadata:\n    owner: data-team\n    requires:\n      - other@^1.0.0\n    generated-by: code-smell-monitor", text)
+        self.assertIn("# team note: preserve this comment", text)
+        self.assertIn("    notes: |\n      line one: a\n\n      line two: b", text)
+        self.assertIn("    requires:\n      - other@^1.0.0", text)
         self.assertNotIn("code-smell-monitor@", text)
+        front, _ = child_skill.read_frontmatter(text)
+        self.assertIsInstance(front["metadata"], dict)
+        self.assertEqual(front["metadata"]["owner"], "data-team")
+        self.assertEqual(front["metadata"]["notes"], "line one: a\n\nline two: b")
+        self.assertEqual(front["metadata"]["requires"], ["other@^1.0.0"])
+        self.assertEqual(child_skill.discover(self.repo)["existing_children"], [".agents/skills/demo-app-code-smell-monitor"])
         self.assertTrue(child_skill.validate_child(self.repo, self.child)["valid"])
-        skill.write_text("---\nname: x\ndescription: y\nmetadata: {owner: data-team}\n---\n" + body)
-        result = self.render()
-        self.assertEqual(result["status"], "error")
-        self.assertIn("inline map", result["errors"][0])
-        skill.write_text("---\nname: x\ndescription: y\nmetadata:\n    owner: a\n  generated-by: b\n---\n" + body)
-        self.assertIn("frontmatter metadata mixes indentation levels", child_skill.validate_child(self.repo, self.child)["errors"])
 
-    def test_validate_rejects_scripts_outside_the_child(self):
+        # 2) Flush-indented nested list (`indent == child_key_indent`) + multi-line forbidden requires check
+        skill.write_text(
+            "---\nname: demo-app-code-smell-monitor\ndescription: y\nmetadata:\n  owner: ops\n  requires:\n"
+            "  - other@^1.0.0\n  - code-smell-monitor@^1.1.0\n  generated-by: code-smell-monitor child_skill.py (csm-child/1)\n---\n" + body
+        )
+        val_before = child_skill.validate_child(self.repo, self.child)
+        self.assertFalse(val_before["valid"])
+        self.assertTrue(any("metadata.requires must not declare code-smell-monitor" in e for e in val_before["errors"]))
+        self.assertEqual(child_skill.discover(self.repo)["existing_children"], [".agents/skills/demo-app-code-smell-monitor"])
+        self.assertEqual(self.render()["status"], "ok")
+        front_flush, _ = child_skill.read_frontmatter(skill.read_text())
+        self.assertEqual(front_flush["metadata"]["requires"], ["other@^1.0.0"])
+        self.assertEqual(front_flush["metadata"]["owner"], "ops")
+
+        # 3) Inline flow map in metadata + mixed 4-space/2-space metadata indentation are accepted (relaxed regulation)
+        skill.write_text("---\nname: x\ndescription: y\nmetadata: {owner: data-team, requires: code-smell-monitor@^1.1.0}\n---\n" + body)
+        self.assertEqual(self.render()["status"], "ok")
+        front_flow, _ = child_skill.read_frontmatter(skill.read_text())
+        self.assertEqual(front_flow["metadata"]["owner"], "data-team")
+        self.assertNotIn("requires", front_flow["metadata"])
+        skill.write_text("---\nname: demo-app-code-smell-monitor\ndescription: y\nmetadata:\n    owner: a\n  generated-by: code-smell-monitor child_skill.py (csm-child/1)\n---\n" + body)
+        self.assertTrue(child_skill.validate_child(self.repo, self.child)["valid"])
+        self.assertEqual(self.render()["status"], "ok")
+
+    def test_validate_rejects_external_copied_scripts_and_env_home(self):
         self.render()
         skill = self.child / "SKILL.md"
         clean = skill.read_text()
-        for line in ('python3 "$CSM_HOME"/scripts/code_smell_monitor.py --repo .', "node ${TOOLS}/scripts/data_access.cjs",
-                     "python3 ../other/scripts/run.py"):
+        for line in ('python3 "$CSM_HOME"/scripts/code_smell_monitor.py --repo .',
+                     "node ${TOOLS}/scripts/data_access.cjs",
+                     "python3 ../other/scripts/monitor_freshness.py"):
             skill.write_text(clean + "\n" + line + "\n")
             errors = child_skill.validate_child(self.repo, self.child)["errors"]
             self.assertTrue(any("not this child's own script" in error for error in errors), line)
+        skill.write_text(clean + "\nCODE_SMELL_MONITOR_HOME=/tmp/x\n")
+        self.assertFalse(child_skill.validate_child(self.repo, self.child)["valid"])
 
     def test_changed_governing_document_marks_constraints_stale(self):
         write(self.repo / "docs/adr/0003-proposal.md", "Status: proposed\n")
@@ -481,25 +557,15 @@ class ChildSkillTests(unittest.TestCase):
         self.assertIn("unowned_sources", report["structure_changes"])
         self.assertIn("coverage", report["affected_blocks"])
 
-    def test_component_files_are_an_unsupported_stack_and_a_data_access_gap(self):
+    def test_component_files_are_discovered_and_warned_when_unmentioned(self):
         write(self.repo / "web/src/pages/Rooms.vue", "<script setup>supabase.from('rooms').select('*')</script>\n")
         self.spec["data_access"]["query_apis"][0]["descriptor"] = {"entry": {"methods": ["from"]}, "read": ["select"]}
         inventory = child_skill.discover(self.repo)
         self.assertIn("web:vue", inventory["unsupported"])
-        self.render()
-        coverage = (self.child / "SKILL.md").read_text().split("managed=coverage")[1]
-        self.assertIn("| stack web:vue |", coverage)
-        self.assertIn("data access in web (vue)", coverage)
-
-    def test_mixed_metadata_indentation_is_explicit(self):
-        self.render()
-        skill = self.child / "SKILL.md"
-        body = skill.read_text().split("\n---\n", 1)[1]
-        skill.write_text("---\nname: x\ndescription: y\nmetadata:\n  owner: a\n    generated-by: b\n---\n" + body)
-        self.assertIn("frontmatter metadata mixes indentation levels", child_skill.validate_child(self.repo, self.child)["errors"])
         result = self.render()
-        self.assertEqual(result["status"], "error")
-        self.assertIn("one indentation level", result["errors"][0])
+        warn_text = "\n".join(result["warnings"])
+        self.assertIn("stack web:vue", warn_text)
+        self.assertIn("data access in web (vue)", warn_text)
 
     def test_placeholder_check_allows_ordinary_mentions_of_todo(self):
         self.spec["rules"][0]["reason"] = "Track TODO comments left in page loaders"
@@ -513,7 +579,7 @@ class ChildSkillTests(unittest.TestCase):
         skill.write_text(skill.read_text() + "\nSee ~/.agents/skills/code-smell-monitor/SKILL.md for details.\n")
         self.assertFalse(child_skill.validate_child(self.repo, self.child)["valid"])
 
-    def test_other_ecosystems_are_discovered_not_dropped(self):
+    def test_other_ecosystems_are_discovered_and_structural_changes_mark_stale(self):
         write(self.repo / "mobile/pubspec.yaml", "name: app\n")
         write(self.repo / "mobile/lib/main.dart", "void main() {}\n")
         write(self.repo / "native/CMakeLists.txt", "project(x)\n")
@@ -522,23 +588,55 @@ class ChildSkillTests(unittest.TestCase):
         write(self.repo / "desktop/Program.cs", "class P {}\n")
         inventory = child_skill.discover(self.repo)
         self.assertTrue({"mobile:dart", "native:cpp", "desktop:csharp"} <= set(inventory["unsupported"]), inventory["unsupported"])
-        self.render()
-        coverage = (self.child / "SKILL.md").read_text().split("managed=coverage")[1]
+        result = self.render()
+        warn_text = "\n".join(result["warnings"])
         for area in ("stack mobile:dart", "stack native:cpp", "stack desktop:csharp"):
-            self.assertIn(f"| {area} |", coverage)
+            self.assertIn(area, warn_text)
         write(self.repo / "server/mix.exs", "defmodule X do end\n")
         report = child_skill.stale(self.repo, self.child)
         self.assertIn("server", report["structure_changes"]["package_roots"]["added"])
 
-    def test_unclassified_file_types_are_reported_and_tracked(self):
-        write(self.repo / "web/src/flow.xyzlang", "rule x\n")
-        self.assertEqual(child_skill.discover(self.repo)["unclassified_extensions"], {".xyzlang": 1})
+    def test_noise_free_discovery_and_structural_freshness(self):
+        self.without_root_package()
         self.render()
-        self.assertIn("| unclassified file types | .xyzlang files", (self.child / "SKILL.md").read_text())
-        write(self.repo / "web/src/other.qqq", "x\n")
-        report = child_skill.stale(self.repo, self.child)
-        self.assertIn("unclassified_extensions", report["structure_changes"])
-        self.assertIn("coverage", report["affected_blocks"])
+        self.assertEqual(child_skill.stale(self.repo, self.child)["status"], "fresh")
+        # Everyday config, dotfiles, Dockerfiles, .pyi stubs, .specify scaffolding, shell scripts, and tests stay fresh
+        write(self.repo / ".env.local", "SECRET=1\n")
+        write(self.repo / "Dockerfile.dev", "FROM node:20\n")
+        write(self.repo / ".gitignore", "dist/\n")
+        write(self.repo / "web/src/types.pyi", "def f() -> int: ...\n")
+        write(self.repo / ".specify/integrations/codex/update.ps1", "Write-Host ok\n")
+        write(self.repo / "scripts/deploy.sh", "#!/bin/sh\necho ok\n")
+        write(self.repo / "web/src/services/test_aiService.py", "def test_ok(): pass\n")
+        inventory = child_skill.discover(self.repo)
+        self.assertNotIn("unclassified_extensions", inventory)
+        web_pkg = next(item for item in inventory["packages"] if item["root"] == "web")
+        self.assertEqual(web_pkg["stacks"], ["javascript", "typescript"])
+        self.assertEqual(web_pkg["unsupported"], [])
+        self.assertEqual(inventory["unowned_sources"], {"python": {"files": 1, "dirs": ["src"]}})
+        self.assertEqual(child_skill.stale(self.repo, self.child)["status"], "fresh")
+
+    def test_python_and_node_extension_and_exclusion_parity(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        proc = subprocess.run(
+            [node, "-e",
+             "const m = require('./scripts/data_access.cjs');"
+             "const samples = ['src/test_aiService.py', 'src/__tests__/a.test.ts', 'pkg/foo_test.go', 'src/app.ts', 'src/job.py'];"
+             "console.log(JSON.stringify({js: m.JS_TS_EXTENSIONS, other: m.OTHER_LANGUAGES, stubs: m.TYPE_STUB_EXTENSIONS,"
+             " aux: m.AUXILIARY_SCRIPT_EXTENSIONS, testMatches: Object.fromEntries(samples.map(s => [s, m.TEST_FILE.test(s)]))}));"],
+            cwd=HERE, capture_output=True, text=True, check=True,
+        )
+        exported = json.loads(proc.stdout)
+        self.assertEqual(set(exported["js"]), child_skill.JS_TS_EXTENSIONS)
+        self.assertEqual(set(exported["stubs"]), child_skill.TYPE_STUB_EXTENSIONS)
+        self.assertEqual(set(exported["aux"]), child_skill.AUXILIARY_SCRIPT_EXTENSIONS)
+        py_other = {ext: lang for ext, lang in child_skill.EXTENSIONS.items()
+                    if ext not in child_skill.JS_TS_EXTENSIONS and lang != "sql"}
+        self.assertEqual(exported["other"], py_other)
+        for sample, node_matched in exported["testMatches"].items():
+            self.assertEqual(bool(child_skill.TEST_FILE_RE.search(sample)), node_matched, sample)
 
     def test_yaml_block_scalars_in_metadata_are_kept_and_valid(self):
         self.render()
