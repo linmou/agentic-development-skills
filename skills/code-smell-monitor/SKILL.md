@@ -58,6 +58,7 @@ Run [review-workflow.md](references/review-workflow.md) directly on the smallest
 | `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run` for read-only), `spec`, `stale`, `validate` (`--run-fixtures`). |
 | `scripts/local_detectors.py` | Runs a child's project-local detectors (`--local-detectors`) with shared coverage semantics, and checks them against positive and negative fixtures. |
 | `scripts/focused_redundancy.py`, `compact_redundancy.py` | Bounded evidence pages for redundancy reviews. |
+| `scripts/data_access.cjs` | Descriptor-driven data-access candidates (unbounded reads, client-side pagination, over-fetching, N+1, repeated reads); see [data-access-review.md](references/data-access-review.md). |
 | `scripts/behavioral_redundancy.cjs`, `source_inventory.cjs` | TypeScript compiler-API execution and source-navigation adapters. |
 | `scripts/architecture_graph.py`, `python_architecture.py`, `requirement_interpretation.py` | Architecture graph adapters and the legacy requirements adapter. |
 

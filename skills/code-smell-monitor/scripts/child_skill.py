@@ -430,9 +430,23 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
                 errors.append(f"{where}.enforcement: configured requires config naming a listed analyzer configuration")
     data = spec.get("data_access", {}) or {}
     for index, api in enumerate(data.get("query_apis", [])):
-        if require(api, ["name", "call", "sources"], f"data_access.query_apis[{index}]", errors):
+        where = f"data_access.query_apis[{index}]"
+        if require(api, ["name", "call", "sources"], where, errors):
             for path in api.get("sources", []):
-                check_path(repo, path, f"data_access.query_apis[{index}].sources", errors)
+                check_path(repo, path, f"{where}.sources", errors)
+            descriptor = api.get("descriptor")
+            if descriptor is not None:
+                entry = descriptor.get("entry", {}) if isinstance(descriptor, dict) else {}
+                if not (entry.get("methods") or entry.get("functions")):
+                    errors.append(f"{where}.descriptor.entry: methods or functions required")
+                for key in ("read", "write", "bounds", "bound_args"):
+                    if not isinstance(descriptor.get(key, []), list):
+                        errors.append(f"{where}.descriptor.{key}: list required")
+    for index, obs in enumerate(data.get("observations", [])):
+        where = f"data_access.observations[{index}]"
+        if require(obs, ["file", "line", "source", "summary"], where, errors):
+            check_path(repo, obs.get("file"), f"{where}.file", errors)
+            check_path(repo, obs.get("source"), f"{where}.source", errors)
     for index, entry in enumerate(data.get("entrypoints", [])):
         if require(entry, ["name", "paths"], f"data_access.entrypoints[{index}]", errors):
             for path in entry.get("paths", []):
@@ -477,8 +491,28 @@ def report_dir(package: dict[str, Any], scope: dict[str, Any]) -> str:
     return f".code-smell-monitor/{slug(package['root'])}-{slug(scope['name'])}"
 
 
+def query_descriptors(spec: dict[str, Any], package: dict[str, Any]) -> dict[str, Any] | None:
+    """The csm-query-apis/1 file for one JS/TS package, or None when no API has a descriptor."""
+    data = spec.get("data_access") or {}
+    apis = [{"name": api["name"], **api["descriptor"]} for api in data.get("query_apis", []) if api.get("descriptor")]
+    if not apis or not {"javascript", "typescript"} & set(package.get("stacks", [])):
+        return None
+    root = package["root"]
+    observations = []
+    for obs in data.get("observations", []):
+        file = obs["file"]
+        if root == "." or file.startswith(root + "/"):
+            observations.append({**obs, "file": file if root == "." else file[len(root) + 1:]})
+    return {"schema": "csm-query-apis/1", "apis": apis, "observations": observations}
+
+
 def package_detectors(spec: dict[str, Any], package: dict[str, Any]) -> list[dict[str, Any]]:
-    return [item for item in spec.get("detectors", []) if not item.get("packages") or package["root"] in item["packages"]]
+    detectors = [item for item in spec.get("detectors", []) if not item.get("packages") or package["root"] in item["packages"]]
+    if query_descriptors(spec, package):
+        detectors.insert(0, {"id": "data-access", "shared": True, "categories": ["data_access"], "command": [
+            "node", "{upstream}/data_access.cjs", "--repo", "{repo}", "--scope-file", "{scope_file}", "--out", "{out}",
+            "--query-apis", f"{{manifest_dir}}/{slug(package['root'])}.query-apis.json"]})
+    return detectors
 
 
 def manifest_path(spec: dict[str, Any], package: dict[str, Any]) -> str:
@@ -529,6 +563,8 @@ def inputs_by_block(spec: dict[str, Any], repo: Path) -> dict[str, list[str]]:
         blocks["constraints"] |= {strip_lines(path) for path in constraint.get("sources", [])}
     for api in (spec.get("data_access") or {}).get("query_apis", []):
         blocks["data-access"] |= {strip_lines(path) for path in api.get("sources", [])}
+    for obs in (spec.get("data_access") or {}).get("observations", []):
+        blocks["data-access"].add(strip_lines(obs["source"]))
     for detector in spec.get("detectors", []):
         if detector.get("path"):
             blocks["detectors"].add(strip_lines(detector["path"]))
@@ -619,13 +655,21 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str) -> dict[str, s
     if entries:
         text += "\nEntrypoints whose execution paths are reviewed for over-fetching, client-side pagination, N+1 and repeated reads:\n\n"
         text += table(["entrypoint", "paths", "notes"], [[item["name"], item["paths"], item.get("notes")] for item in entries])
+    observations = data.get("observations", [])
+    if observations:
+        text += "\nCited observations (the only basis for `observed` findings):\n\n" + table(
+            ["location", "kind", "source", "summary"],
+            [[f"{obs['file']}:{obs['line']}", obs.get("kind"), obs["source"], obs["summary"]] for obs in observations])
     if not apis and not entries:
         text += "No query APIs or entrypoints recorded.\n"
     text += ("\nStatic findings are `static_risk`. Only an existing trace, query log or query plan supports `observed` "
              "cost; cite it. Static evidence never establishes how many rows or scans executed.\n")
     blocks["data-access"] = text
     detectors = spec.get("detectors", [])
-    blocks["detectors"] = "## Local detectors\n\n" + (
+    shared_roots = [package["root"] for package in spec["packages"] if query_descriptors(spec, package)]
+    shared = ("The shared `data-access` detector (`data_access.cjs`) runs with the *Data access* query-API descriptors "
+              f"for {', '.join(f'`{root}`' for root in shared_roots)}; it is fixture-tested upstream.\n\n") if shared_roots else ""
+    blocks["detectors"] = "## Local detectors\n\n" + shared + (
         "Scope commands pass the package's manifest with `--local-detectors`. Check them against their fixtures with "
         f"`python3 \"$CODE_SMELL_MONITOR_HOME/scripts/child_skill.py\" validate --repo . --child {child} --run-fixtures`.\n\n"
         + table(["id", "categories", "packages", "source", "fixtures"],
@@ -633,7 +677,7 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str) -> dict[str, s
                 f"{len(item['fixtures'].get('positive', []))} positive / {len(item['fixtures'].get('negative', []))} negative"]
                for item in detectors])
         + "\nA local detector that fails or is missing makes coverage `incomplete`.\n"
-        if detectors else "None. Shared analyzers cover the selected rules.\n")
+        if detectors else ("No project-local detectors.\n" if shared_roots else "None. Shared analyzers cover the selected rules.\n"))
     gaps, unknowns = spec.get("gaps", []), spec.get("unknowns", [])
     blocks["coverage"] = "## Coverage gaps and unknowns\n\nCarry every entry touching the reviewed scope into the report.\n\n" + (
         table(["area", "reason"], [[gap["area"], gap["reason"]] for gap in gaps]) if gaps else "No coverage gaps recorded.\n") + (
@@ -707,8 +751,11 @@ def detector_manifests(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
         detectors = package_detectors(spec, package)
         if detectors:
             manifests[f"{slug(package['root'])}.json"] = {"schema": "csm-detectors/1", "detectors": [
-                {key: item[key] for key in ("id", "command", "categories", "timeout", "fixtures") if key in item}
+                {key: item[key] for key in ("id", "shared", "command", "categories", "timeout", "fixtures") if key in item}
                 for item in detectors]}
+        descriptors = query_descriptors(spec, package)
+        if descriptors:
+            manifests[f"{slug(package['root'])}.query-apis.json"] = descriptors
     return manifests
 
 
@@ -912,7 +959,8 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
             if key in request and not (repo / request[key]).exists():
                 errors.append(f"{path.name}: {key} {request[key]} does not exist")
     fixtures = []
-    manifests = sorted((child / "detectors").glob("*.json")) if (child / "detectors").is_dir() else []
+    manifests = sorted(path for path in (child / "detectors").glob("*.json")
+                       if not path.name.endswith(".query-apis.json")) if (child / "detectors").is_dir() else []
     if run_fixtures and manifests:
         module = bundled("local_detectors")
         for manifest in manifests:

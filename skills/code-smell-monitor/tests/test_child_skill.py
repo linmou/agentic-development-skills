@@ -278,6 +278,35 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual(result["removed"], ["detectors/root.json"])
         self.assertTrue((detectors / "detector.py").is_file())
 
+    def test_query_api_descriptors_enable_shared_data_access_detector(self):
+        write(self.repo / "web/traces/home.json", "{}")
+        self.spec["data_access"]["query_apis"][0]["descriptor"] = {
+            "entry": {"methods": ["from"]}, "resource_arg": 0, "read": ["select"], "bounds": ["limit", "range", "single"]}
+        self.spec["data_access"]["observations"] = [{"file": "web/src/pages/Home.tsx", "line": 1, "kind": "unbounded_read",
+                                                     "source": "web/traces/home.json", "summary": "trace shows full read"}]
+        self.assertEqual(self.render()["status"], "ok")
+        detectors = self.child / "detectors"
+        self.assertEqual(sorted(path.name for path in detectors.iterdir()), ["web.json", "web.query-apis.json"])
+        manifest = json.loads((detectors / "web.json").read_text())["detectors"][0]
+        self.assertEqual((manifest["id"], manifest["shared"]), ("data-access", True))
+        self.assertIn("{upstream}/data_access.cjs", manifest["command"])
+        descriptors = json.loads((detectors / "web.query-apis.json").read_text())
+        self.assertEqual(descriptors["observations"][0]["file"], "src/pages/Home.tsx")
+        text = (self.child / "SKILL.md").read_text()
+        self.assertIn("shared `data-access` detector", text)
+        self.assertIn("web/traces/home.json", text)
+        validation = child_skill.validate_child(self.repo, self.child, run_fixtures=True)
+        self.assertTrue(validation["valid"], validation)
+        self.assertEqual(validation["fixture_checks"], [])
+        write(self.repo / "web/traces/home.json", '{"changed": true}')
+        self.assertIn("data-access", child_skill.stale(self.repo, self.child)["affected_blocks"])
+        bad = json.loads(json.dumps(self.spec))
+        bad["data_access"]["query_apis"][0]["descriptor"] = {"entry": {}}
+        bad["data_access"]["observations"][0]["source"] = "web/traces/missing.json"
+        errors = "\n".join(child_skill.validate_spec(bad, self.repo))
+        self.assertIn("methods or functions required", errors)
+        self.assertIn("missing.json does not exist", errors)
+
     def test_caret_ranges(self):
         self.assertTrue(child_skill.satisfies("1.2.3", "^1.1.0"))
         self.assertFalse(child_skill.satisfies("1.0.9", "^1.1.0"))

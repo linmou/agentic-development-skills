@@ -12,12 +12,23 @@ on:
 jobs:
   offline-tests:
     runs-on: ubuntu-latest
+    env:
+      NODE_PATH: ${{ github.workspace }}/.ci-node/node_modules
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install TypeScript for compiler-API adapters
+        run: npm install --no-save --no-package-lock --prefix .ci-node typescript@5.6.3
       - name: Offline runtime regression tests
         run: python -m unittest discover -s skills/code-smell-monitor/tests -v
-      - name: Compile script
+      - name: Node adapter tests
+        run: |
+          node --test skills/code-smell-monitor/tests/test_behavioral_redundancy.cjs skills/code-smell-monitor/tests/test_data_access.cjs
+          node skills/code-smell-monitor/tests/test_source_inventory.cjs "$NODE_PATH"
+      - name: Compile scripts
         run: python -m py_compile skills/code-smell-monitor/scripts/code_smell_monitor.py skills/code-smell-monitor/scripts/child_skill.py skills/code-smell-monitor/scripts/local_detectors.py

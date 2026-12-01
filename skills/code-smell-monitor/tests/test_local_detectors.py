@@ -2,6 +2,8 @@
 """Offline tests for child-skill local detectors: manifest validation, coverage semantics, runner integration, fixtures."""
 import importlib.util
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -155,6 +157,30 @@ class LocalDetectorTests(unittest.TestCase):
         self.assertEqual(len(report["errors"]), 2)
         missing = dict(detector(), fixtures={"positive": ["fixtures/positive"]})
         self.assertFalse(local.check_fixtures(self.manifest(missing), self.root)["valid"])
+
+
+def typescript_available():
+    if not shutil.which("node"):
+        return False
+    return subprocess.run(["node", "-e", "require('typescript')"], capture_output=True).returncode == 0
+
+
+@unittest.skipUnless(typescript_available(), "node with the typescript package is required")
+class SharedDataAccessDetectorTests(unittest.TestCase):
+    def test_shared_detector_runs_through_local_detector_manifest(self):
+        fixtures = Path(__file__).resolve().parent / "fixtures" / "data_access"
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / "web.json"
+            manifest.write_text(json.dumps({"schema": "csm-detectors/1", "detectors": [{
+                "id": "data-access", "shared": True, "categories": ["data_access"],
+                "command": ["node", "{upstream}/data_access.cjs", "--repo", "{repo}", "--scope-file", "{scope_file}",
+                            "--out", "{out}", "--query-apis", str(fixtures / "positive" / "query-apis.json")]}]}))
+            positive = local.run(manifest, fixtures / "positive", ["src"], Path(folder) / "raw")[0]
+            negative = local.run(manifest, fixtures / "negative", ["src"], Path(folder) / "raw")[0]
+            report = local.check_fixtures(manifest, Path(folder))
+        self.assertEqual(positive["status"], "findings", positive["stderr"])
+        self.assertEqual(negative["status"], "clean", negative["stderr"])
+        self.assertEqual(report, {"valid": True, "checks": [], "errors": []})
 
 
 if __name__ == "__main__":
