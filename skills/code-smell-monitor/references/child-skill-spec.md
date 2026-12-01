@@ -23,8 +23,8 @@ Intent: define the repository-owned skill the meta-skill produces, so every boot
   - for data access the copied detector cannot analyze: query APIs without a descriptor, packages that are not JS/TS or that also hold other languages, and entrypoints that are not JS/TS files in an analyzed package.
 
   The *Data access* entrypoint table says which entrypoints the detector covers. Spec gaps with the same area take precedence.
-- Frontmatter: `metadata` must be an indented block, in any consistent indentation; an inline map is an error. `validate` rejects duplicate keys and mixed indentation.
-- Draft placeholders (`TODO`) anywhere in the spec are validation errors.
+- Frontmatter: `metadata` must be an indented block with its keys at one consistent indentation. An inline map, or a key with a value and more-indented lines below it, is an explicit render error. `validate` rejects duplicate keys and mixed indentation.
+- Draft placeholders (a value starting with `TODO`) anywhere in the spec are validation errors.
 - `<!-- csm:begin managed=ID -->`…`<!-- csm:end managed=ID -->` blocks are rewritten by `render`: `workflow`, `toolkit`, `packages`, `analyzers`, `rules`, `constraints`, `data-access`, `detectors`, `coverage`, `provenance`.
 - `<!-- csm:begin manual=ID -->` sections (`manual-rules`, `exceptions`) and any text outside markers are never rewritten.
 - A managed block whose content no longer matches its recorded hash was edited by hand. `render` refuses to replace it until the edit is moved to a manual section or `--overwrite-edited ID` is passed deliberately.

@@ -19,7 +19,7 @@ const CLIENT_FILTER = new Set(['filter', 'find', 'findIndex', 'some', 'every']);
 const RETRY = /\b(attempts?|retr(y|ies)|tries)\b/i;
 const TEST_FILE = /(^|\/)(__tests__|__mocks__|test-support|tests?)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$/;
 // Source in other languages can hold data access this JS/TS detector never sees; it is reported, not ignored.
-const OTHER_LANGUAGES = { '.py': 'python', '.go': 'go', '.rb': 'ruby', '.java': 'java', '.kt': 'kotlin', '.php': 'php',
+const OTHER_LANGUAGES = { '.vue': 'vue', '.svelte': 'svelte', '.astro': 'astro', '.py': 'python', '.go': 'go', '.rb': 'ruby', '.java': 'java', '.kt': 'kotlin', '.php': 'php',
   '.cs': 'csharp', '.rs': 'rust', '.swift': 'swift', '.scala': 'scala' };
 const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.code-smell-monitor', 'vendor', '__pycache__', '.venv', 'venv']);
 
@@ -31,6 +31,7 @@ function unanalyzedSources(repo, scope, includeTests) {
     if (stat.isSymbolicLink()) return;
     if (stat.isDirectory()) {
       if (SKIP_DIRS.has(path.basename(full)) || (path.basename(full).startsWith('.') && full !== repo)) return;
+      if (fs.existsSync(path.join(full, 'SKILL.md'))) return;  // a skill folder (e.g. this child's own copies), not app code
       for (const name of fs.readdirSync(full)) visit(path.join(full, name));
       return;
     }

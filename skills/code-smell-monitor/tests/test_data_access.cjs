@@ -94,9 +94,13 @@ test('non-JS/TS source in scope is reported as unanalyzed, not covered', () => {
     fs.writeFileSync(path.join(dir, 'src', 'page.ts'), "declare const supabase: any;\nexport const one = () => supabase.from('t').select('*').limit(1);\n");
     fs.writeFileSync(path.join(dir, 'src', 'job.py'), "db.table('t').select('*')\n");
     fs.writeFileSync(path.join(dir, 'src', 'test_job.py'), "pass\n");
+    fs.writeFileSync(path.join(dir, 'src', 'Rooms.vue'), "<script>supabase.from('rooms').select('*')</script>\n");
+    fs.mkdirSync(path.join(dir, 'src', 'skills', 'x', 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'skills', 'x', 'SKILL.md'), "---\nname: x\n---\n");
+    fs.writeFileSync(path.join(dir, 'src', 'skills', 'x', 'scripts', 'tool.py'), "pass\n");
     const result = analyze(ts, dir, [path.join(dir, 'src', 'page.ts')], { scope: ['src'] });
     assert.equal(result.status, 'partial');
-    assert.deepEqual(result.omissions.unanalyzed_languages, { python: 1 });
+    assert.deepEqual(result.omissions.unanalyzed_languages, { python: 1, vue: 1 });
     assert.equal(analyze(ts, dir, [path.join(dir, 'src', 'page.ts')], { scope: ['src/page.ts'] }).status, 'covered');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

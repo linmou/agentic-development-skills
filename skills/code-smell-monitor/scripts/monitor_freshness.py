@@ -49,6 +49,7 @@ EXTENSIONS = {
     ".cts": "typescript", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript",
     ".cjs": "javascript", ".go": "go", ".rs": "rust", ".java": "java", ".kt": "kotlin",
     ".rb": "ruby", ".php": "php", ".cs": "csharp", ".swift": "swift", ".sql": "sql",
+    ".vue": "vue", ".svelte": "svelte", ".astro": "astro",
 }
 SUPPORTED_STACKS = {"python", "javascript", "typescript"}
 ANALYZER_PATTERNS = [

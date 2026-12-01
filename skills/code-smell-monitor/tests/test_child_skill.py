@@ -152,23 +152,36 @@ class ChildSkillTests(unittest.TestCase):
         validation = child_skill.validate_child(self.repo, self.child)
         self.assertTrue(validation["valid"], validation)
 
-    def test_child_runs_with_only_its_own_files(self):
-        self.render()
-        moved = Path(self.tmp.name) / "elsewhere" / "Demo App"
-        shutil.copytree(self.repo, moved)
-        child = moved / ".agents/skills/demo-app-code-smell-monitor"
-        fresh = subprocess.run([sys.executable, "-I", str(child / "scripts/monitor_freshness.py"), "--repo", str(moved),
+    def test_child_runs_after_the_parent_skill_is_deleted(self):
+        upstream = Path(self.tmp.name) / "skills" / "code-smell-monitor"
+        shutil.copytree(HERE, upstream, ignore=shutil.ignore_patterns("tests", "evals", "__pycache__"))
+        spec_ = importlib.util.spec_from_file_location("child_skill_temp_parent", upstream / "scripts" / "child_skill.py")
+        temp_parent = importlib.util.module_from_spec(spec_)
+        spec_.loader.exec_module(temp_parent)
+        self.spec["data_access"]["query_apis"][0]["descriptor"] = {"entry": {"methods": ["from"]}, "read": ["select"],
+                                                                   "bounds": ["limit", "single"]}
+        result = temp_parent.render(self.spec, self.repo, temp_parent.child_dir(self.repo, self.spec), set())
+        self.assertEqual(result["status"], "ok", result)
+        shutil.rmtree(upstream)
+        child = self.child
+        for path in child.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(str(upstream), path.read_text(errors="replace"), path)
+        fresh = subprocess.run([sys.executable, "-I", str(child / "scripts/monitor_freshness.py"), "--repo", str(self.repo),
                                 "--child", str(child)], capture_output=True, text=True)
         self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
-        self.assertEqual(json.loads(fresh.stdout)["status"], "fresh")
-        run = subprocess.run([sys.executable, "-I", str(child / "scripts/code_smell_monitor.py"), "--repo", ".", "--scope",
-                              "src/demo", "--install", "never", "--out", ".code-smell-monitor/root-api"],
-                             cwd=moved, capture_output=True, text=True)
+        rel = ".agents/skills/demo-app-code-smell-monitor"
+        run = subprocess.run([sys.executable, "-I", f"{rel}/scripts/code_smell_monitor.py", "--repo", "web", "--scope",
+                              "src/pages", "--install", "never", "--local-detectors", f"{rel}/detectors/web.json",
+                              "--out", ".code-smell-monitor/web-pages"], cwd=self.repo, capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
-        summary = json.loads((moved / ".code-smell-monitor/root-api/summary.json").read_text())
-        self.assertIn("coverage", summary)
-        self.assertTrue(all(str(child) in " ".join(item["cmd"]) or "behavioral" not in item["name"]
-                            for item in summary["results"]))
+        summary = json.loads((self.repo / ".code-smell-monitor/web-pages/summary.json").read_text())
+        local = [item for item in summary["results"] if item["name"] == "local:data-access"]
+        self.assertEqual(len(local), 1)
+        script_args = [arg for item in summary["results"] for arg in item["cmd"] if arg.endswith((".py", ".cjs"))]
+        self.assertTrue(script_args)
+        self.assertTrue(all(Path(arg).resolve().is_relative_to(child.resolve()) for arg in script_args), script_args)
+        self.assertFalse(upstream.exists())
 
     def test_rerender_unchanged_inputs_writes_nothing(self):
         self.render()
@@ -467,6 +480,38 @@ class ChildSkillTests(unittest.TestCase):
         report = child_skill.stale(self.repo, self.child)
         self.assertIn("unowned_sources", report["structure_changes"])
         self.assertIn("coverage", report["affected_blocks"])
+
+    def test_component_files_are_an_unsupported_stack_and_a_data_access_gap(self):
+        write(self.repo / "web/src/pages/Rooms.vue", "<script setup>supabase.from('rooms').select('*')</script>\n")
+        self.spec["data_access"]["query_apis"][0]["descriptor"] = {"entry": {"methods": ["from"]}, "read": ["select"]}
+        inventory = child_skill.discover(self.repo)
+        self.assertIn("web:vue", inventory["unsupported"])
+        self.render()
+        coverage = (self.child / "SKILL.md").read_text().split("managed=coverage")[1]
+        self.assertIn("| stack web:vue |", coverage)
+        self.assertIn("data access in web (vue)", coverage)
+
+    def test_mixed_metadata_indentation_is_explicit(self):
+        self.render()
+        skill = self.child / "SKILL.md"
+        body = skill.read_text().split("\n---\n", 1)[1]
+        skill.write_text("---\nname: x\ndescription: y\nmetadata:\n  owner: a\n    generated-by: b\n---\n" + body)
+        self.assertIn("frontmatter metadata mixes indentation levels", child_skill.validate_child(self.repo, self.child)["errors"])
+        result = self.render()
+        self.assertEqual(result["status"], "error")
+        self.assertIn("one indentation level", result["errors"][0])
+
+    def test_placeholder_check_allows_ordinary_mentions_of_todo(self):
+        self.spec["rules"][0]["reason"] = "Track TODO comments left in page loaders"
+        self.assertEqual(child_skill.validate_spec(self.spec, self.repo), [])
+        self.spec["rules"][0]["reason"] = "TODO: explain"
+        self.assertTrue(child_skill.validate_spec(self.spec, self.repo))
+
+    def test_prose_reference_to_parent_skill_file_is_rejected(self):
+        self.render()
+        skill = self.child / "SKILL.md"
+        skill.write_text(skill.read_text() + "\nSee ~/.agents/skills/code-smell-monitor/SKILL.md for details.\n")
+        self.assertFalse(child_skill.validate_child(self.repo, self.child)["valid"])
 
     def test_legacy_child_files_are_removed_on_refresh(self):
         self.render()

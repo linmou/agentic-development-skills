@@ -266,7 +266,7 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
         if require(entry, ["name", "paths"], f"data_access.entrypoints[{index}]", errors):
             for path in entry.get("paths", []):
                 check_path(repo, path, f"data_access.entrypoints[{index}].paths", errors)
-    placeholders = [path for path, value in _strings(spec) if re.search(r"\bTODO\b", value)]
+    placeholders = [path for path, value in _strings(spec) if re.match(r"\s*TODO\b", value)]
     errors += [f"{path}: replace the draft placeholder" for path in placeholders]
     unique(spec.get("detectors", []), "id", "detectors", errors)
     for index, detector in enumerate(spec.get("detectors", [])):
@@ -372,8 +372,14 @@ def data_access_gaps(spec: dict[str, Any]) -> list[dict[str, str]]:
     for entry in data.get("entrypoints", []):
         uncovered = [path for path in entry.get("paths", []) if not entrypoint_analyzed(spec, path)]
         if uncovered:
-            gaps.append({"area": f"data access entrypoint {entry['name']}",
-                         "reason": f"{', '.join(uncovered)} is outside every package the data-access detector analyzes."})
+            reasons = []
+            for path in uncovered:
+                package = owning_package(spec, path)
+                if package and query_descriptors(spec, package):
+                    reasons.append(f"{path} is not a JS/TS file, which is all the data-access detector reads")
+                else:
+                    reasons.append(f"{path} is in no package the data-access detector analyzes")
+            gaps.append({"area": f"data access entrypoint {entry['name']}", "reason": "; ".join(reasons) + "."})
     return gaps
 
 
@@ -661,6 +667,9 @@ def frontmatter_text(spec: dict[str, Any], existing: str) -> str:
         indent = next((line[:len(line) - len(line.lstrip())] for line in body if line.strip()), "  ")
         kept: list[str] = []
         for sub, sub_lines in _entries(body, indent):
+            if sub and sub_lines[0].split(":", 1)[1].strip() and any(line.strip() for line in sub_lines[1:]):
+                raise FrontmatterError(f"metadata.{sub} has a value and more-indented lines below it; "
+                                       "use one indentation level for metadata keys")
             if sub == "generated-by":
                 continue
             if sub == "requires":
@@ -854,7 +863,7 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
     if "CODE_SMELL_MONITOR_HOME" in text:
         errors.append("SKILL.md must not resolve another skill's files (CODE_SMELL_MONITOR_HOME)")
     child_rel = rel(child.resolve(), repo.resolve()) if child.resolve().is_relative_to(repo.resolve()) else None
-    parent_ref = re.compile(r"(?<![\w-])code-smell-monitor/(scripts|references|contract\.json)")
+    parent_ref = re.compile(r"(?<![\w-])code-smell-monitor/(scripts|references|contract\.json|SKILL\.md)")
     script_ref = re.compile(r"([^\s`'\"(]*)\bscripts/[\w.-]+\.(?:py|cjs|mjs|js)\b")
     upstream_paths = {str(UPSTREAM), str(UPSTREAM.resolve())}
     own_files = [skill, *((child / "detectors").rglob("*") if (child / "detectors").is_dir() else [])]
@@ -877,7 +886,11 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
                 indent = next((line[:len(line) - len(line.lstrip())] for line in meta_body if line.strip()), "  ")
                 if any(line.strip() and not line.startswith(indent) for line in meta_body):
                     errors.append("frontmatter metadata mixes indentation levels")
-                subs = [sub for sub, _ in _entries(meta_body, indent)]
+                entries = _entries(meta_body, indent)
+                subs = [sub for sub, _ in entries]
+                if any(sub and lines_[0].split(":", 1)[1].strip() and any(line.strip() for line in lines_[1:])
+                       for sub, lines_ in entries):
+                    errors.append("frontmatter metadata mixes indentation levels")
                 errors += [f"frontmatter metadata.{sub} appears more than once" for sub in set(subs) if subs.count(sub) > 1]
     errors += [f"frontmatter key {key} appears more than once" for key, count in seen_keys.items() if key and count > 1]
     if (child / "scripts" / "__pycache__").exists():
