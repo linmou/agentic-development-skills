@@ -13,10 +13,12 @@ Intent: define the repository-owned skill the meta-skill produces, so every boot
 | `scripts/`, `references/` (copied) | generator | The child's own copies of the analyzers it runs and the guides it interprets with (`COPIED_SCRIPTS`, `COPIED_REFERENCES` in `child_skill.py`). The child never reaches outside its directory. Edits belong in `detectors/`; refresh refuses to overwrite an edited copy. |
 | `detectors/<root>.json`, `detectors/<root>.query-apis.json` | generator | Local detector manifests passed as `--local-detectors`, and query-API descriptors for the shared data-access detector. |
 | `detectors/`, `fixtures/` (other files) | agent + people | Optional project-local detector sources, each with positive and negative fixtures. |
+| `.gitignore` | generator | Keeps `__pycache__/` out of version control. The copied scripts also disable bytecode writing, and render removes `scripts/__pycache__`. |
 
 ## SKILL.md ownership
 
-- Frontmatter: `name`, `description` and `metadata.generated-by` are generated. The child declares no dependency on `code-smell-monitor` (a stale `requires` entry for it is removed); other keys and other `requires` entries are preserved.
+- Frontmatter: `name`, `description` and `metadata.generated-by` are generated. The child declares no dependency on `code-smell-monitor` (a stale `requires` entry for it is removed). Every other frontmatter line, including lists and other `metadata` keys, is kept exactly as written.
+- Coverage gaps: besides the spec's `gaps`, render adds generated gaps for data access the copied detector cannot analyze: query APIs without a descriptor, packages that are not JS/TS, and entrypoints outside every analyzed package. The *Data access* entrypoint table says which entrypoints the detector covers.
 - `<!-- csm:begin managed=ID -->`…`<!-- csm:end managed=ID -->` blocks are rewritten by `render`: `workflow`, `toolkit`, `packages`, `analyzers`, `rules`, `constraints`, `data-access`, `detectors`, `coverage`, `provenance`.
 - `<!-- csm:begin manual=ID -->` sections (`manual-rules`, `exceptions`) and any text outside markers are never rewritten.
 - A managed block whose content no longer matches its recorded hash was edited by hand. `render` refuses to replace it until the edit is moved to a manual section or `--overwrite-edited ID` is passed deliberately.
@@ -37,4 +39,4 @@ The agent writes the spec; `child_skill.py discover --draft-spec` pre-fills inve
 | `detectors[]` | `{id, command: argv[], categories[], path, packages?, timeout?, fixtures: {positive[], negative[]}}`. `render` writes one `csm-detectors/1` manifest per package to `detectors/<root>.json`; the command placeholders and result format are documented in `scripts/local_detectors.py`. |
 | `gaps[]`, `unknowns[]` | Unsupported stacks, missing analyzers, missing or conflicting authority, unread areas. |
 
-Sources accept `path` or `path:line[-line]`. Fingerprints cover package manifests and lockfiles, analyzer configs, rule evidence, constraint sources, query-API sources and detector files, plus a discovery digest of package roots, stacks and analyzer configs. Fingerprints use content hashes only, so unchanged inputs re-render byte-identically.
+Sources accept `path` or `path:line[-line]`. Fingerprints cover package manifests and lockfiles, analyzer configs, rule evidence, constraint sources, query-API sources and detector files, plus a discovery digest of package roots, stacks, analyzer configs and governing-document candidates (instruction files such as `AGENTS.md` and files in decision directories). A new or removed governing document marks *constraints* stale. Discovery skips skill folders (a `SKILL.md` directly under a skills directory), not other code that lives under e.g. `skills/`. Fingerprints use content hashes only, so unchanged inputs re-render byte-identically.

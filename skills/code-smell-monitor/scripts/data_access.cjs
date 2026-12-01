@@ -318,11 +318,14 @@ function analyze(ts, repo, filenames, { apis = DEFAULT_APIS, observations = [], 
       && (!obs.kind || obs.kind === finding.type));
     if (matched.length) { finding.evidence_label = 'observed'; finding.observations = matched; }
   }
+  // A descriptor that matches no call in the package is a configuration gap, not a clean result.
+  const matchedApis = new Set(ops.map(op => op.api));
+  const unmatched = apis.map(api => api.name).filter(name => !matchedApis.has(name));
   findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.type.localeCompare(b.type));
   return {
-    status: parseErrors.length || omitted.length ? 'partial' : 'covered', detector: 'data-access', apis: apis.map(api => api.name),
-    scanned_files: own.length, findings,
-    omissions: { file_limit: omitted.length, parse_errors: parseErrors },
+    status: parseErrors.length || omitted.length || unmatched.length ? 'partial' : 'covered', detector: 'data-access',
+    apis: apis.map(api => api.name), scanned_files: own.length, findings,
+    omissions: { file_limit: omitted.length, parse_errors: parseErrors, unmatched_apis: unmatched },
     limitations: [
       'Static call chains only; dynamic dispatch, wrappers outside the descriptors and unresolved imports hide reads.',
       'static_risk findings do not establish executed queries, row counts or scans; cite a trace, query log or plan for observed cost.',

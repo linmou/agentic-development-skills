@@ -11,8 +11,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import code_smell_monitor as monitor
-from compact_redundancy import build_index, indexed_knip
+sys.dont_write_bytecode = True  # never leave __pycache__ inside a skill folder
+
+import code_smell_monitor as monitor  # noqa: E402
+from compact_redundancy import build_index, indexed_knip  # noqa: E402
 
 
 def digest(path: Path) -> str:

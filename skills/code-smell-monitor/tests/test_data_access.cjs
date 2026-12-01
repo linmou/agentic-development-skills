@@ -78,6 +78,15 @@ test('scope limits reported findings, not call resolution', () => {
   assert.deepEqual(analyze(ts, repo, sources(repo), { apis, scope: ['src/db.ts'] }).findings, []);
 });
 
+test('a descriptor that matches no call is partial coverage, not clean', () => {
+  const repo = path.join(FIXTURES, 'negative');
+  const { apis } = loadDescriptors(path.join(repo, 'query-apis.json'));
+  const result = analyze(ts, repo, sources(repo), { apis: [...apis, { name: 'ghost', entry: { methods: ['neverCalled'] } }], scope: ['src'] });
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.omissions.unmatched_apis, ['ghost']);
+  assert.deepEqual(result.findings, []);
+});
+
 test('descriptor validation and CLI exit codes', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'data-access-'));
   try {

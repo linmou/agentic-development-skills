@@ -8,7 +8,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from code_smell_monitor import knip_records
+import sys
+
+sys.dont_write_bytecode = True  # never leave __pycache__ inside a skill folder
+
+from code_smell_monitor import knip_records  # noqa: E402
 
 
 def read_object(root: Path, relative: str, errors: list[str]) -> dict[str, Any] | None:

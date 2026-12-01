@@ -26,7 +26,7 @@ Intent: record the first real bootstrap → review → refresh run of the `code-
 
 ## Review through the child
 
-Each run started with the child's `stale` check, which reported `fresh` against upstream `1.1.0` with requirement `^1.1.0`. Each then ran the child's scope command unchanged.
+Each run started with the child's freshness check, which reported `fresh`. Each then ran the child's scope command unchanged. In this first child that check was the parent's `stale` command; children are self-contained since the 2026-12-01 update below.
 
 | Scope | Result status | `data_access` | Data-access candidates |
 |---|---|---|---|

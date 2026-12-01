@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+sys.dont_write_bytecode = True  # never leave __pycache__ inside a skill folder
+
 SCHEMA = "csm-detectors/1"
 SCRIPTS = Path(__file__).resolve().parent
 

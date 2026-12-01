@@ -22,6 +22,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.dont_write_bytecode = True  # never leave __pycache__ inside a child skill
+
 SCHEMA = "csm-child/1"
 INVENTORY_SCHEMA = "csm-inventory/1"
 
@@ -107,7 +109,7 @@ def is_git(repo: Path) -> bool:
 
 
 def read_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    """Parse the simple YAML subset skills use: top-level scalars and one-level maps."""
+    """Parse the YAML subset skills use: scalars, one-level maps and lists of scalars."""
     if not text.startswith("---\n"):
         return {}, text
     end = text.find("\n---\n", 4)
@@ -118,9 +120,15 @@ def read_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     for line in text[4:end].splitlines():
         if not line.strip():
             continue
-        if line.startswith((" ", "\t")) and parent is not None:
-            key, _, value = line.strip().partition(":")
-            data[parent][key.strip()] = value.strip()
+        if line.startswith((" ", "\t", "-")) and parent is not None:
+            item = line.strip()
+            if item.startswith("- "):
+                if not isinstance(data[parent], list):
+                    data[parent] = []
+                data[parent].append(item[2:].strip())
+            elif isinstance(data[parent], dict):
+                key, _, value = item.partition(":")
+                data[parent][key.strip()] = value.strip()
             continue
         key, _, value = line.partition(":")
         key, value = key.strip(), value.strip()
@@ -143,8 +151,12 @@ def owning_root(path: str, roots: list[str]) -> str | None:
 
 
 def discover(repo: Path) -> dict[str, Any]:
-    # Skills (including this child's detectors and fixtures) are not application code.
-    files = [item for item in list_files(repo) if not any(item.startswith(prefix + "/") for prefix in SKILLS_DIRS)]
+    # Skill folders (a SKILL.md directly under a skills directory, including this child with its detectors and
+    # fixtures) are not application code. Other code that happens to live under e.g. `skills/` stays in scope.
+    every = list_files(repo)
+    skill_folders = sorted({str(Path(item).parent) for item in every
+                            if Path(item).name == "SKILL.md" and str(Path(item).parent.parent) in SKILLS_DIRS})
+    files = [item for item in every if not any(item.startswith(folder + "/") for folder in skill_folders)]
     names = {item: Path(item).name for item in files}
     roots = sorted({rel((repo / item).parent, repo) for item, name in names.items() if name in MANIFESTS})
     packages = []
@@ -201,8 +213,9 @@ def discover(repo: Path) -> dict[str, Any]:
             entry["dirs"].add(Path(item).parts[0] if len(Path(item).parts) > 1 else ".")
     unowned_sources = {kind: {"files": entry["files"], "dirs": sorted(entry["dirs"])} for kind, entry in sorted(unowned.items())}
     instructions = sorted(item for item, name in names.items() if name in INSTRUCTION_FILES)
-    decision_dirs = sorted({str(Path(item).parent) for item in files
-                            if Path(item).parent.name.lower() in DECISION_DIRS and item.endswith((".md", ".mdx", ".rst", ".txt"))})
+    decision_files = sorted(item for item in files
+                            if Path(item).parent.name.lower() in DECISION_DIRS and item.endswith((".md", ".mdx", ".rst", ".txt")))
+    decision_dirs = sorted({str(Path(item).parent) for item in decision_files})
     skills_dirs = []
     for candidate in SKILLS_DIRS:
         base = repo / candidate
@@ -225,7 +238,8 @@ def discover(repo: Path) -> dict[str, Any]:
         "schema": INVENTORY_SCHEMA, "repo_name": repo.resolve().name, "is_git": is_git(repo),
         "writable": os.access(repo, os.W_OK), "file_count": len(files), "packages": packages,
         "analyzer_configs": analyzers, "instruction_candidates": instructions,
-        "decision_dir_candidates": decision_dirs, "skills_dirs": skills_dirs,
+        "decision_dir_candidates": decision_dirs, "governing_doc_candidates": sorted(set(instructions) | set(decision_files)),
+        "skill_folders_excluded": skill_folders, "skills_dirs": skills_dirs,
         "proposed_skills_dir": proposed, "existing_children": children, "unsupported": unsupported,
         "unowned_sources": unowned_sources,
         "note": "Inventory facts only. Instruction and decision candidates have unknown authority until the agent reads them.",
@@ -238,6 +252,7 @@ def discovery_digest(inventory: dict[str, Any]) -> dict[str, Any]:
         "package_roots": [package["root"] for package in inventory["packages"]],
         "stacks": {package["root"]: package["stacks"] for package in inventory["packages"]},
         "analyzer_configs": sorted(f"{item['path']}#{item['analyzer']}" for item in inventory["analyzer_configs"]),
+        "governing_docs": inventory.get("governing_doc_candidates", []),
     }
 
 
@@ -261,7 +276,9 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
         affected.add("packages")
     before, after = provenance.get("discovery", {}), discovery_digest(discover(repo))
     structure: dict[str, Any] = {}
-    for key in ("package_roots", "analyzer_configs"):
+    for key in ("package_roots", "analyzer_configs", "governing_docs"):
+        if key not in before:
+            continue  # recorded by an older generator; compared after the next refresh
         added = sorted(set(after.get(key, [])) - set(before.get(key, [])))
         removed = sorted(set(before.get(key, [])) - set(after.get(key, [])))
         if added or removed:
@@ -273,6 +290,8 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
         affected |= {"packages", "coverage"}
     if "analyzer_configs" in structure:
         affected |= {"analyzers", "coverage"}
+    if "governing_docs" in structure:
+        affected |= {"constraints"}
     _, body = read_frontmatter((child / "SKILL.md").read_text()) if (child / "SKILL.md").is_file() else ({}, "")
     recorded = provenance.get("blocks", {})
     edited = sorted(match.group(1) for match in MANAGED_RE.finditer(body)
