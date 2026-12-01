@@ -1,13 +1,15 @@
-# Review workflow (shared by the meta-skill and every child skill)
+# Review workflow
 
-Intent: one source of truth for how a scoped review collects deterministic evidence and interprets it. A child skill's *Review workflow* block points here for interpretation; direct contract calls and provisional advisory reviews follow it end to end.
+Intent: one source of truth for how a scoped review collects deterministic evidence and interprets it. Generated child skills carry a copy of this file; their own *Review workflow* fixes scope and commands, and this file governs interpretation.
+
+`<skill>` below is the directory of the skill this file belongs to; its `scripts/` holds the analyzers.
 
 The bundled runner collects deterministic signals; **you**, the agent, own tool selection, source authority, interpretation and the final issue-oriented report. No user-authored requirements manifest or configured architecture rules are prerequisites for an advisory review. For architectural or requirements-aware findings, read [agent-interpretation.md](agent-interpretation.md).
 
 ## Running the shared analyzers
 
 ```bash
-python3 <upstream>/scripts/code_smell_monitor.py --repo <package-root> --scope path/to/module path/to/file.py --install never
+python3 <skill>/scripts/code_smell_monitor.py --repo <package-root> --scope path/to/module path/to/file.py --install never
 ```
 
 - `--architecture` adds package-wide dependency-graph analysis (dependency-cruiser for JS/TS, a bundled static AST import adapter for Python that never executes target code). Cycles are structural facts; high fan-in/out are review candidates. Only explicitly configured `error` rules are CI-blocking. Missing tools or unresolved imports produce unavailable or partial coverage, never a clean scan. See [architecture-analysis.md](architecture-analysis.md).
@@ -21,7 +23,7 @@ Dependencies: Python 3.10+. Python stacks use `ruff`, `radon`, `vulture`, `bandi
 
 1. **Select the smallest meaningful scope.** Prefer, in order: specific files for a localized edit; a package or module directory; `--scope . --changed-only` for Git-changed files; `--scope .` only for architecture, dependency, security or release-readiness questions. For nested applications or monorepos run once per package root so config, local binaries and lockfiles resolve, and aggregate only after each pass has a coverage status.
 2. **Prefer the repository's established tools.** Use its linters, build scripts and graph analyzers alongside the bundled runner; use another existing analyzer directly when the runner cannot cover the stack.
-3. **Execute and assess coverage.** Inspect detector statuses, effective package roots, unresolved imports, omitted files and raw evidence. Missing or failed checks mean incomplete coverage, never clean findings. Graph-wide checks may cover a wider scope than file-level checks. For JS/TS compare normal Knip with production-only Knip and report candidates present only in production results, without deleting tests or claiming they are only test-referenced. For an initial JS/TS redundancy index run `python3 <upstream>/scripts/compact_redundancy.py --report-dir <out> --scope-from-report --section checks`, then the `knip`, `behavioral` and `clones` sections as relevant.
+3. **Execute and assess coverage.** Inspect detector statuses, effective package roots, unresolved imports, omitted files and raw evidence. Missing or failed checks mean incomplete coverage, never clean findings. Graph-wide checks may cover a wider scope than file-level checks. For JS/TS compare normal Knip with production-only Knip and report candidates present only in production results, without deleting tests or claiming they are only test-referenced. For an initial JS/TS redundancy index run `python3 <skill>/scripts/compact_redundancy.py --report-dir <out> --scope-from-report --section checks`, then the `knip`, `behavioral` and `clones` sections as relevant.
 4. **Inspect redundant implementations and execution.** `behavioral_redundancy.cjs` runs automatically for supported JS/TS packages; read `summary.json.behavioral_redundancy` and `raw/behavioral_redundancy.json`, and follow [redundancy-review.md](redundancy-review.md). Imports alone do not prove execution; repeated reads may provide recovery or idempotency. Never claim safe deletion.
 5. **Interpret structural findings against real code and the project's own intent.** Distinguish measured facts from review candidates; investigate actual module responsibilities before relating a finding to any source. Cite code locations, tool evidence and exact source locations. Explain plausible impact, alternatives and discriminating checks. Distinguish an enforceable current decision from proposed, uncertain, historical or superseded intent using the repository's own conventions.
 6. **Report within `code_smell_report.md` and `summary.json`.** Group repeated symptoms, prioritize consequential candidates, preserve uncertainty, and propose follow-up verification separately. No semantic interpretation alone constitutes a configured-rule or behavioral violation. Issue creation requires an explicit request. For redundancy reviews, retain source-supported in-scope findings even when impact is small; keep candidates lacking source or consumer validation separate and state the missing evidence.

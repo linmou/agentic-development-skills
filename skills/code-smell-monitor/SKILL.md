@@ -11,7 +11,7 @@ description: Meta-skill that generates and maintains a repository-owned code sme
 
 This is a **meta-skill**. Its main product is a **child skill**: a repository-owned `SKILL.md` that records one repository's package roots, review commands, rule selection, governing constraints, data-access paths, local detectors, exceptions and provenance. Later reviews run the child and skip repository discovery.
 
-This skill also owns the shared, deterministic analyzers (`scripts/`), the evidence and coverage semantics, and the versioned call contract. Child skills call these shared tools and never copy them.
+Each child is **self-contained**. Bootstrap and refresh copy the analyzers and interpretation guides the child runs into its own `scripts/` and `references/`, and record their hashes. A child never calls, links to or requires this skill; it names this skill only as where its refresh comes from. This skill remains the source of those analyzers, the evidence and coverage semantics, and the versioned call contract.
 
 ## Choose a mode
 
@@ -22,7 +22,7 @@ Pick the mode before any other step. Check for a child with `python3 <this-skill
 | Another skill sends a versioned Request ([call-contract.md](references/call-contract.md)) | **Direct contract call**: run `scripts/code_smell_monitor.py` with the mapped flags and return the status. Never generate or refresh a child here. |
 | A child exists and the user wants a review | **Review**: load the child skill and follow its *Review workflow*. |
 | No child exists and the repository is writable | **Bootstrap**, then review through the new child. |
-| `child_skill.py stale` reports `stale`, or the user asks to update the monitor | **Refresh**. |
+| The child's freshness check reports `stale`, `child_skill.py stale` reports `update_available`, or the user asks to update the monitor | **Refresh**. |
 | No child exists and the repository is read-only, or the user declines persisting one | **Provisional advisory review**. |
 | The user directly asks to review redundant code, unused implementations or repeated execution | **Focused redundancy review** ([focused-review.md](references/focused-review.md)), using the child's scopes when a child exists. |
 
@@ -32,7 +32,7 @@ Follow [call-contract.md](references/call-contract.md) and [review-workflow.md](
 
 ### Review
 
-Open `<skills dir>/<repo>-code-smell-monitor/SKILL.md` and follow its *Review workflow*. The child runs the shared scripts directly; it never invokes this meta-skill again. When the child reports `stale`, the review continues, the affected sections are marked provisional, and a refresh is offered.
+Open `<skills dir>/<repo>-code-smell-monitor/SKILL.md` and follow its *Review workflow*. The child runs only its own copied scripts; it never invokes this meta-skill. When the child reports `stale`, the review continues, the affected sections are marked provisional, and a refresh is offered.
 
 ### Bootstrap
 
@@ -42,7 +42,7 @@ Follow [bootstrap.md](references/bootstrap.md). The child format is defined in [
 
 ### Refresh
 
-Follow [refresh.md](references/refresh.md). Re-examine only the inputs `stale` reports. Refresh rewrites only managed blocks and never touches *Manual rules* or *Justified exceptions*. Re-rendering unchanged inputs changes nothing.
+Follow [refresh.md](references/refresh.md). Re-examine only the inputs `stale` reports. Refresh rewrites only managed blocks and the copied toolkit, and never touches *Manual rules*, *Justified exceptions* or project-local detectors. Re-rendering unchanged inputs changes nothing.
 
 **Done when** `stale` reports `fresh` and `validate` passes.
 
@@ -55,7 +55,8 @@ Run [review-workflow.md](references/review-workflow.md) directly on the smallest
 | Script | Role |
 |---|---|
 | `scripts/code_smell_monitor.py` | Versioned runner: lint, complexity, duplication, dead code, security, architecture and behavioral redundancy, with explicit coverage. |
-| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run` for read-only), `spec`, `stale`, `validate` (`--run-fixtures`). |
+| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run` for read-only), `spec`, `stale` (child freshness plus `update_available`), `validate` (`--run-fixtures`, self-containment). |
+| `scripts/monitor_freshness.py` | Repository inventory and the freshness check; copied into every child. |
 | `scripts/local_detectors.py` | Runs a child's project-local detectors (`--local-detectors`) with shared coverage semantics, and checks them against positive and negative fixtures. |
 | `scripts/focused_redundancy.py`, `compact_redundancy.py` | Bounded evidence pages for redundancy reviews. |
 | `scripts/data_access.cjs` | Descriptor-driven data-access candidates (unbounded reads, client-side pagination, over-fetching, N+1, repeated reads); see [data-access-review.md](references/data-access-review.md). |

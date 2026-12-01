@@ -31,4 +31,4 @@ jobs:
           node --test skills/code-smell-monitor/tests/test_behavioral_redundancy.cjs skills/code-smell-monitor/tests/test_data_access.cjs
           node skills/code-smell-monitor/tests/test_source_inventory.cjs "$NODE_PATH"
       - name: Compile scripts
-        run: python -m py_compile skills/code-smell-monitor/scripts/code_smell_monitor.py skills/code-smell-monitor/scripts/child_skill.py skills/code-smell-monitor/scripts/local_detectors.py
+        run: python -m py_compile skills/code-smell-monitor/scripts/code_smell_monitor.py skills/code-smell-monitor/scripts/child_skill.py skills/code-smell-monitor/scripts/local_detectors.py skills/code-smell-monitor/scripts/monitor_freshness.py

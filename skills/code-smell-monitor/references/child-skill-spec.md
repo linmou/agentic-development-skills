@@ -9,15 +9,15 @@ Intent: define the repository-owned skill the meta-skill produces, so every boot
 | File | Owner | Purpose |
 |---|---|---|
 | `SKILL.md` | generator + people | The deliverable: review workflow, commands, rule selection, constraints, data access, detectors, gaps, manual rules, exceptions, provenance summary. |
-| `provenance.json` | generator | The spec, input fingerprints, discovery digest and managed-block hashes that `stale` compares. Supports refresh; it is not a configuration surface. |
-| `references/calls/code-smell-monitor/*.json` | generator | One call example per package, so `skill-contract/scripts/check_contracts.py` checks the child against the upstream contract. |
+| `provenance.json` | generator | The spec, input fingerprints, discovery digest, managed-block hashes and copied-file hashes that the freshness check compares. Supports refresh; it is not a configuration surface. |
+| `scripts/`, `references/` (copied) | generator | The child's own copies of the analyzers it runs and the guides it interprets with (`COPIED_SCRIPTS`, `COPIED_REFERENCES` in `child_skill.py`). The child never reaches outside its directory. Edits belong in `detectors/`; refresh refuses to overwrite an edited copy. |
 | `detectors/<root>.json`, `detectors/<root>.query-apis.json` | generator | Local detector manifests passed as `--local-detectors`, and query-API descriptors for the shared data-access detector. |
 | `detectors/`, `fixtures/` (other files) | agent + people | Optional project-local detector sources, each with positive and negative fixtures. |
 
 ## SKILL.md ownership
 
-- Frontmatter: `name`, `description`, `metadata.requires` (the `code-smell-monitor@^MAJOR.MINOR.0` entry) and `metadata.generated-by` are generated; other keys and other `requires` entries are preserved.
-- `<!-- csm:begin managed=ID -->`…`<!-- csm:end managed=ID -->` blocks are rewritten by `render`: `workflow`, `upstream`, `packages`, `analyzers`, `rules`, `constraints`, `data-access`, `detectors`, `coverage`, `provenance`.
+- Frontmatter: `name`, `description` and `metadata.generated-by` are generated. The child declares no dependency on `code-smell-monitor` (a stale `requires` entry for it is removed); other keys and other `requires` entries are preserved.
+- `<!-- csm:begin managed=ID -->`…`<!-- csm:end managed=ID -->` blocks are rewritten by `render`: `workflow`, `toolkit`, `packages`, `analyzers`, `rules`, `constraints`, `data-access`, `detectors`, `coverage`, `provenance`.
 - `<!-- csm:begin manual=ID -->` sections (`manual-rules`, `exceptions`) and any text outside markers are never rewritten.
 - A managed block whose content no longer matches its recorded hash was edited by hand. `render` refuses to replace it until the edit is moved to a manual section or `--overwrite-edited ID` is passed deliberately.
 

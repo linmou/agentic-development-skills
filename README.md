@@ -34,7 +34,7 @@ Included skills:
 - `persist-rubrics-context`
 - `autoscilab`
 
-`code-smell-monitor` is a meta-skill: it generates and refreshes a repository-owned `<repo>-code-smell-monitor` child skill inside a target repository. Children reuse the shared analyzers through `CODE_SMELL_MONITOR_HOME` or a linked `code-smell-monitor`, and declare `code-smell-monitor@^1.x` in `metadata.requires`.
+`code-smell-monitor` is a meta-skill: it generates and refreshes a repository-owned `<repo>-code-smell-monitor` child skill inside a target repository. Each child is self-contained: it carries copies of the analyzers and guides it runs, and needs no installed `code-smell-monitor`.
 
 `persist-rubrics-context` calls `rubric-construction` to build rubric entries; install both directories together.
 

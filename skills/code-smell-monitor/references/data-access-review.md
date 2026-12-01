@@ -4,7 +4,7 @@ Intent: find static data-access risks (over-fetching, client-side pagination, N+
 
 ## Describe the query APIs
 
-`scripts/data_access.cjs` (TypeScript compiler API, JS/TS only) matches call chains against `csm-query-apis/1` descriptors. A child skill generates one descriptor file per JS/TS package from `data_access.query_apis[].descriptor` and runs the detector through its local-detector manifest.
+`scripts/data_access.cjs` (TypeScript compiler API, JS/TS only) matches call chains against `csm-query-apis/1` descriptors. A generated child skill keeps one descriptor file per JS/TS package under its `detectors/` and runs the detector through its local-detector manifest.
 
 ```json
 {"schema": "csm-query-apis/1",
@@ -51,4 +51,4 @@ Never write that a page load ran N full-table scans unless an observation shows 
 
 Missing TypeScript → `unavailable`. Parse errors or a file limit → `partial`. A failed or invalid descriptor → `failed`. Each makes the `data_access` category incomplete. Dynamic dispatch, wrappers outside the descriptors and unresolved imports hide reads; list them as gaps rather than reporting a clean scope.
 
-For a pattern the descriptors cannot express, add a project-local detector with positive and negative fixtures ([child-skill-spec.md](child-skill-spec.md)).
+For a pattern the descriptors cannot express, add a project-local detector under the child skill's `detectors/`, with positive and negative fixtures under its `fixtures/`.
