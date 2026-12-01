@@ -34,6 +34,8 @@ Included skills:
 - `persist-rubrics-context`
 - `autoscilab`
 
+`code-smell-monitor` is a meta-skill: it generates and refreshes a repository-owned `<repo>-code-smell-monitor` child skill inside a target repository. Children reuse the shared analyzers through `CODE_SMELL_MONITOR_HOME` or a linked `code-smell-monitor`, and declare `code-smell-monitor@^1.x` in `metadata.requires`.
+
 `persist-rubrics-context` calls `rubric-construction` to build rubric entries; install both directories together.
 
 `auto-exp` requires `experiment-log-writer`; install both directories together. The dependency is declared in `auto-exp`'s `metadata.requires` and checked against `experiment-log-writer/contract.json`. The writer includes its versioned call contract and experiment log template. Both skills were imported from the local Codex skill collection with their workflow and UI metadata preserved. The `~/.codex/prompts/auto_exp.md` mention in `auto-exp` identifies a legacy invocation trigger; that prompt file is not a runtime dependency.

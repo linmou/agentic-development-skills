@@ -2,7 +2,7 @@
 
 Intent: cover independent source flows and tool-supported candidates without letting the first interesting finding consume the review.
 
-Use this route for direct advisory reviews of redundancy, unused implementations or repeated execution. General quality scans and versioned caller-contract requests keep the general monitor workflow.
+Use this route for direct advisory reviews of redundancy, unused implementations or repeated execution. General quality scans and versioned caller-contract requests follow [review-workflow.md](review-workflow.md). When a child skill exists, take package roots and scopes from it instead of rediscovering them.
 
 ## Prepare evidence once
 

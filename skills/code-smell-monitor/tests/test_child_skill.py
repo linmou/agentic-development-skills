@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Offline tests for child_skill.py: inventory, render idempotency, ownership, staleness and validation."""
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parents[1]
+spec_obj = importlib.util.spec_from_file_location("child_skill", HERE / "scripts" / "child_skill.py")
+child_skill = importlib.util.module_from_spec(spec_obj)
+spec_obj.loader.exec_module(child_skill)
+CHECKER = HERE.parent / "skill-contract" / "scripts" / "check_contracts.py"
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def build_repo(root: Path) -> Path:
+    repo = root / "Demo App"
+    write(repo / "pyproject.toml", "[project]\nname='demo'\n[tool.ruff]\nline-length = 100\n")
+    write(repo / "src/demo/api.py", "def handler():\n    return 1\n")
+    write(repo / "web/package.json", json.dumps({"scripts": {"lint": "eslint .", "typecheck": "tsc", "dev": "vite"}}))
+    write(repo / "web/package-lock.json", "{}")
+    write(repo / "web/tsconfig.json", "{}")
+    write(repo / "web/eslint.config.js", "export default [];\n")
+    write(repo / "web/src/pages/Home.tsx", "export function Home() { return null; }\n")
+    write(repo / "web/src/services/db.ts", "export const db = {};\n")
+    write(repo / "tools/go.mod", "module tools\n")
+    write(repo / "tools/main.go", "package main\n")
+    write(repo / "AGENTS.md", "Use the service layer for all database reads.\n")
+    write(repo / "docs/adr/0001-data-access.md", "# Reads go through services/db.ts\nStatus: accepted\n")
+    write(repo / ".agents/skills/other/SKILL.md", "---\nname: other\ndescription: x\n---\n")
+    write(repo / "node_modules/pkg/package.json", "{}")
+    return repo
+
+
+def full_spec(repo: Path) -> dict:
+    spec = child_skill.draft_spec(child_skill.discover(repo))
+    for package in spec["packages"]:
+        if package["root"] == "web":
+            package["scopes"] = [{"name": "pages", "paths": ["web/src/pages"], "purpose": "page load paths"},
+                                 {"name": "services", "paths": ["web/src/services"], "purpose": "data access layer"}]
+            package["architecture"] = True
+        else:
+            package["scopes"] = [{"name": "api", "paths": ["src/demo"], "purpose": "python API"}]
+    for analyzer in spec["analyzers"]:
+        analyzer["use"] = "project lint rules"
+    spec["rules"] = [{"id": "unbounded-read", "category": "data-access", "selection": "advisory",
+                      "reason": "Pages load lists", "evidence": ["web/src/services/db.ts:1"]}]
+    spec["constraints"] = [{"id": "reads-via-services", "statement": "Database reads go through services/db.ts",
+                            "sources": ["docs/adr/0001-data-access.md:1-2", "AGENTS.md"], "authority": "accepted ADR",
+                            "applies_to": ["web/src"]}]
+    spec["data_access"] = {"query_apis": [{"name": "db", "call": "db.from(table).select()", "bounds": ["limit"],
+                                           "sources": ["web/src/services/db.ts"]}],
+                           "entrypoints": [{"name": "Home", "paths": ["web/src/pages/Home.tsx"]}]}
+    spec["unknowns"] = []
+    return spec
+
+
+class ChildSkillTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = build_repo(Path(self.tmp.name))
+        self.spec = full_spec(self.repo)
+        self.child = self.repo / ".agents/skills/demo-app-code-smell-monitor"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def render(self, spec=None, overwrite=()):
+        return child_skill.render(spec or self.spec, self.repo, child_skill.child_dir(self.repo, spec or self.spec), set(overwrite))
+
+    def test_discover_nested_mixed_and_unsupported(self):
+        inventory = child_skill.discover(self.repo)
+        roots = {item["root"]: item for item in inventory["packages"]}
+        self.assertEqual(sorted(roots), [".", "tools", "web"])
+        self.assertEqual(roots["web"]["supported"], ["javascript", "typescript"])
+        self.assertEqual(roots["web"]["install"], "npm ci")
+        self.assertEqual(sorted(roots["web"]["scripts"]), ["lint", "typecheck"])
+        self.assertEqual(roots["tools"]["supported"], [])
+        self.assertIn("tools:go", inventory["unsupported"])
+        self.assertNotIn("node_modules/pkg", roots)
+        analyzers = {(item["path"], item["analyzer"]) for item in inventory["analyzer_configs"]}
+        self.assertIn(("pyproject.toml", "ruff"), analyzers)
+        self.assertIn(("web/eslint.config.js", "eslint"), analyzers)
+        self.assertEqual(inventory["proposed_skills_dir"], ".agents/skills")
+        self.assertIn("AGENTS.md", inventory["instruction_candidates"])
+        self.assertIn("docs/adr", inventory["decision_dir_candidates"])
+        draft = child_skill.draft_spec(inventory)
+        self.assertEqual([item["root"] for item in draft["packages"]], [".", "web"])
+        self.assertTrue(any("tools:go" in gap["area"] for gap in draft["gaps"]))
+
+    def test_render_is_valid_discoverable_and_contract_checked(self):
+        result = self.render()
+        self.assertEqual(result["status"], "ok", result)
+        text = (self.child / "SKILL.md").read_text()
+        self.assertTrue(text.startswith("---\nname: demo-app-code-smell-monitor\n"))
+        self.assertIn("requires: code-smell-monitor@^1.", text)
+        self.assertIn("--repo web --scope src/pages --install never --architecture", text)
+        self.assertIn("tools:go", text)
+        validation = child_skill.validate_child(self.repo, self.child)
+        self.assertTrue(validation["valid"], validation)
+        checked = subprocess.run([sys.executable, str(CHECKER), str(self.repo / ".agents/skills"), str(HERE.parent),
+                                  "--callee", "code-smell-monitor"], capture_output=True, text=True)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        example = self.child / "references/calls/code-smell-monitor/web-pages.json"
+        broken = json.loads(example.read_text())
+        broken["request"]["unknown_flag"] = True
+        example.write_text(json.dumps(broken))
+        checked = subprocess.run([sys.executable, str(CHECKER), str(self.repo / ".agents/skills"), str(HERE.parent),
+                                  "--callee", "code-smell-monitor"], capture_output=True, text=True)
+        self.assertNotEqual(checked.returncode, 0, "checker must see the child as a caller")
+        self.assertIn("demo-app-code-smell-monitor", checked.stdout)
+
+    def test_rerender_unchanged_inputs_writes_nothing(self):
+        self.render()
+        before = {path: path.read_bytes() for path in self.child.rglob("*") if path.is_file()}
+        result = self.render()
+        self.assertEqual(result["written"], [])
+        self.assertEqual(before, {path: path.read_bytes() for path in self.child.rglob("*") if path.is_file()})
+        self.assertEqual(child_skill.stale(self.repo, self.child)["status"], "fresh")
+
+    def test_refresh_preserves_manual_sections_and_outside_text(self):
+        self.render()
+        skill = self.child / "SKILL.md"
+        text = skill.read_text()
+        text = text.replace("|---|---|---|---|---|---|\n<!-- csm:end manual=exceptions -->",
+                            "|---|---|---|---|---|---|\n| EX1 | web/src/pages/Home.tsx | unbounded-read | admin page, 20 rows | ana | 2027-06 |\n"
+                            "<!-- csm:end manual=exceptions -->")
+        text = text.replace("<!-- csm:begin manual=manual-rules -->", "Team note kept verbatim.\n\n<!-- csm:begin manual=manual-rules -->")
+        skill.write_text(text)
+        write(self.repo / "web/package.json", json.dumps({"scripts": {"lint": "eslint ."}}))
+        report = child_skill.stale(self.repo, self.child)
+        self.assertEqual(report["status"], "stale")
+        self.assertEqual(report["affected_blocks"], ["packages"])
+        self.spec["packages"][1]["existing_checks"] = ["npm run lint"]
+        result = self.render()
+        self.assertEqual(result["written"], ["SKILL.md", "provenance.json"])
+        refreshed = skill.read_text()
+        self.assertIn("| EX1 | web/src/pages/Home.tsx |", refreshed)
+        self.assertIn("Team note kept verbatim.", refreshed)
+        self.assertNotIn("npm run typecheck", refreshed)
+        self.assertEqual(child_skill.stale(self.repo, self.child)["status"], "fresh")
+
+    def test_stale_reports_structure_sources_and_missing_scopes(self):
+        self.render()
+        write(self.repo / "docs/adr/0001-data-access.md", "# Superseded\n")
+        write(self.repo / "web/knip.json", "{}")
+        write(self.repo / "admin/package.json", "{}")
+        (self.repo / "web/src/pages/Home.tsx").unlink()
+        (self.repo / "web/src/pages").rmdir()
+        report = child_skill.stale(self.repo, self.child)
+        self.assertEqual(report["status"], "stale")
+        self.assertTrue({"constraints", "analyzers", "packages", "coverage"} <= set(report["affected_blocks"]))
+        self.assertEqual(report["structure_changes"]["package_roots"]["added"], ["admin"])
+        self.assertIn("web/knip.json#knip", report["structure_changes"]["analyzer_configs"]["added"])
+        self.assertEqual(report["missing_scope_paths"], ["web/src/pages"])
+
+    def test_hand_edited_managed_block_is_not_overwritten(self):
+        self.render()
+        skill = self.child / "SKILL.md"
+        skill.write_text(skill.read_text().replace("## Rule selection\n", "## Rule selection\n\nLocal tweak.\n"))
+        self.assertEqual(child_skill.stale(self.repo, self.child)["hand_edited_blocks"], ["rules"])
+        self.spec["rules"][0]["selection"] = "enabled"
+        refused = self.render()
+        self.assertEqual(refused["status"], "error")
+        self.assertIn("rules", refused["errors"][0])
+        self.assertIn("Local tweak.", skill.read_text())
+        accepted = self.render(overwrite=["rules"])
+        self.assertEqual(accepted["status"], "ok")
+        self.assertNotIn("Local tweak.", skill.read_text())
+
+    def test_frontmatter_keeps_foreign_keys_and_requirements(self):
+        self.render()
+        skill = self.child / "SKILL.md"
+        skill.write_text(skill.read_text().replace("metadata:\n", "license: MIT\nmetadata:\n  owner: data-team\n")
+                         .replace("requires: code-smell-monitor@", "requires: other-skill@^2.0.0, code-smell-monitor@"))
+        self.render()
+        front, _ = child_skill.read_frontmatter(skill.read_text())
+        self.assertEqual(front["license"], "MIT")
+        self.assertEqual(front["metadata"]["owner"], "data-team")
+        self.assertIn("other-skill@^2.0.0", front["metadata"]["requires"])
+        self.assertEqual(front["metadata"]["requires"].count("code-smell-monitor@"), 1)
+
+    def test_spec_validation_rejects_unsupported_claims(self):
+        spec = json.loads(json.dumps(self.spec))
+        spec["constraints"][0]["sources"] = ["docs/missing.md", "../outside.md"]
+        spec["rules"][0]["enforcement"] = "configured"
+        spec["packages"][0]["stacks"].append("go")
+        spec["packages"][1]["scopes"][0]["paths"] = ["src/demo"]
+        spec["detectors"] = [{"id": "n1", "command": "node x.js", "covers": "n+1", "fixtures": {"positive": ["a"]}}]
+        errors = "\n".join(child_skill.validate_spec(spec, self.repo))
+        for expected in ("docs/missing.md does not exist", "outside the repository", "configured requires config",
+                         "go has no bundled analyzer", "outside package root", "positive and negative fixtures"):
+            self.assertIn(expected, errors)
+        self.assertEqual(self.render(spec)["status"], "error")
+        self.assertFalse(self.child.exists())
+
+    def test_existing_unmanaged_skill_is_never_overwritten(self):
+        write(self.child / "SKILL.md", "---\nname: demo-app-code-smell-monitor\ndescription: hand written\n---\nmine\n")
+        result = self.render()
+        self.assertEqual(result["status"], "error")
+        self.assertIn("without csm markers", result["errors"][0])
+        self.assertIn("mine", (self.child / "SKILL.md").read_text())
+
+    def test_read_only_repository_requires_dry_run(self):
+        spec_file = Path(self.tmp.name) / "spec.json"
+        spec_file.write_text(json.dumps(self.spec))
+        with mock.patch.object(child_skill.os, "access", return_value=False):
+            self.assertEqual(child_skill.main(["render", "--repo", str(self.repo), "--spec", str(spec_file)]), 2)
+            out = Path(self.tmp.name) / "preview"
+            self.assertEqual(child_skill.main(["render", "--repo", str(self.repo), "--spec", str(spec_file),
+                                               "--dry-run", str(out)]), 0)
+        self.assertFalse(self.child.exists())
+        self.assertTrue((out / "demo-app-code-smell-monitor/SKILL.md").is_file())
+
+    def test_incompatible_upstream_is_reported_not_ignored(self):
+        self.render()
+        with mock.patch.object(child_skill, "upstream_version", return_value="2.0.0"):
+            report = child_skill.stale(self.repo, self.child)
+            validation = child_skill.validate_child(self.repo, self.child)
+        self.assertEqual(report["status"], "incompatible")
+        self.assertFalse(report["upstream"]["compatible"])
+        self.assertFalse(validation["valid"])
+        with mock.patch.object(child_skill, "upstream_version", return_value="1.9.0"):
+            report = child_skill.stale(self.repo, self.child)
+        self.assertEqual(report["status"], "stale")
+        self.assertIn("upstream", report["affected_blocks"])
+
+    def test_git_inventory_respects_ignore(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
+        write(self.repo / ".gitignore", "generated/\n")
+        write(self.repo / "generated/package.json", "{}")
+        roots = [item["root"] for item in child_skill.discover(self.repo)["packages"]]
+        self.assertNotIn("generated", roots)
+        self.assertIn("web", roots)
+
+    def test_caret_ranges(self):
+        self.assertTrue(child_skill.satisfies("1.2.3", "^1.1.0"))
+        self.assertFalse(child_skill.satisfies("1.0.9", "^1.1.0"))
+        self.assertFalse(child_skill.satisfies("2.0.0", "^1.1.0"))
+        self.assertTrue(child_skill.satisfies("1.1.0", "1.1.0"))
+
+
+if __name__ == "__main__":
+    unittest.main()
