@@ -45,6 +45,7 @@ def build_repo(root: Path) -> Path:
 
 def full_spec(repo: Path) -> dict:
     spec = child_skill.draft_spec(child_skill.discover(repo))
+    spec["packages"] = [pkg for pkg in spec["packages"] if pkg["root"] in (".", "web")]
     for package in spec["packages"]:
         if package["root"] == "web":
             package["scopes"] = [{"name": "pages", "paths": ["web/src/pages"], "purpose": "page load paths"},
@@ -103,7 +104,7 @@ class ChildSkillTests(unittest.TestCase):
         self.assertIn("AGENTS.md", inventory["instruction_candidates"])
         self.assertIn("docs/adr", inventory["decision_dir_candidates"])
         draft = child_skill.draft_spec(inventory)
-        self.assertEqual([item["root"] for item in draft["packages"]], [".", "web"])
+        self.assertEqual([item["root"] for item in draft["packages"]], [".", "tools", "web"])
         self.assertEqual(draft["gaps"], [])
         candidates = [gap["area"] for gap in child_skill.gap_candidates(inventory)]
         self.assertIn("stack tools:go", candidates)
@@ -260,12 +261,12 @@ class ChildSkillTests(unittest.TestCase):
         spec = json.loads(json.dumps(self.spec))
         spec["constraints"][0]["sources"] = ["docs/missing.md", "../outside.md"]
         spec["rules"][0]["enforcement"] = "configured"
-        spec["packages"][0]["stacks"].append("go")
+        spec["packages"][0]["stacks"].append("cobol-99")
         spec["packages"][1]["scopes"][0]["paths"] = ["src/demo"]
         spec["detectors"] = [{"id": "n1", "command": "node x.js", "covers": "n+1", "fixtures": {"positive": ["a"]}}]
         errors = "\n".join(child_skill.validate_spec(spec, self.repo))
         for expected in ("docs/missing.md does not exist", "outside the repository", "configured requires config",
-                         "go has no bundled analyzer", "outside package root", "positive and negative fixtures"):
+                         "unknown stack 'cobol-99'", "outside package root", "positive and negative fixtures"):
             self.assertIn(expected, errors)
         self.assertEqual(self.render(spec)["status"], "error")
         self.assertFalse(self.child.exists())
@@ -725,6 +726,119 @@ class ChildSkillTests(unittest.TestCase):
         errors = "\n".join(child_skill.validate_spec(bad, self.repo))
         self.assertIn("methods or functions required", errors)
         self.assertIn("missing.json does not exist", errors)
+
+    def test_polyglot_go_child_stack_selective_copies_and_sarif_detectors(self):
+        go_repo = Path(self.tmp.name) / "go-orders"
+        write(go_repo / "go.mod", "module example.com/orders\n\ngo 1.22\n")
+        write(go_repo / "go.sum", "")
+        write(go_repo / ".golangci.yml", "version: '2'\nlinters:\n  default: standard\n")
+        write(go_repo / "sgconfig.yml", "ruleDirs:\n  - rules\n")
+        write(go_repo / "AGENTS.md", "# Orders Service\nAll SQL queries inside loops are forbidden; use batch IN queries.\n")
+        write(go_repo / "internal/store/orders.go",
+              "package store\nfunc LoadOrders(db DB, ids []string) {\n  for _, id := range ids { db.Query(id) }\n}\n")
+        subprocess.run(["git", "init", "-q"], cwd=go_repo, check=True)
+
+        inv = child_skill.discover(go_repo)
+        self.assertEqual([pkg["stacks"] for pkg in inv["packages"]], [["go"]])
+        analyzers = {(item["path"], item["analyzer"]) for item in inv["analyzer_configs"]}
+        self.assertTrue({(".golangci.yml", "golangci-lint"), ("sgconfig.yml", "ast-grep")} <= analyzers)
+
+        child_rel = ".agents/skills/go-orders-code-smell-monitor"
+        child_path = go_repo / child_rel
+        sarif_rule = child_path / "detectors/go_loop_query.py"
+        write(sarif_rule,
+              "import json, sys\nfrom pathlib import Path\n"
+              "results = []\n"
+              "for arg in sys.argv[1:]:\n"
+              "    t = Path(arg)\n"
+              "    files = sorted(p for p in t.rglob('*.go') if p.is_file()) if t.is_dir() else [t]\n"
+              "    for f in files:\n"
+              "        txt = f.read_text()\n"
+              "        if 'for ' in txt and 'db.Query(' in txt:\n"
+              "            results.append({'ruleId': 'go-loop-query', 'level': 'warning',\n"
+              "                            'message': {'text': 'db.Query called inside loop'},\n"
+              "                            'locations': [{'physicalLocation': {'artifactLocation': {'uri': f.as_posix()},\n"
+              "                                                                'region': {'startLine': 3}}}]})\n"
+              "print(json.dumps({'version': '2.1.0', 'runs': [{'tool': {'driver': {'name': 'ast-grep'}}, 'results': results}]}))\n")
+        write(child_path / "fixtures/pos/bad.go", "package p\nfunc f() { for _, x := range xs { db.Query(x) } }\n")
+        write(child_path / "fixtures/neg/good.go", "package p\nfunc f() { db.QueryBatch(xs) }\n")
+
+        spec = child_skill.draft_spec(inv)
+        spec["packages"][0]["scopes"] = [{"name": "store", "paths": ["internal/store"], "purpose": "SQL order persistence"}]
+        spec["analyzers"] = [{"name": item["analyzer"], "config": item["path"], "package": item["package"],
+                              "use": "Go lint and AST rule config"} for item in inv["analyzer_configs"]]
+        spec["rules"] = [{"id": "go-lint", "category": "static_safety", "selection": "enabled",
+                          "enforcement": "configured", "config": ".golangci.yml",
+                          "reason": "Declared Go lint policy", "evidence": [".golangci.yml:1"]}]
+        spec["constraints"] = [{"id": "no-loop-sql", "statement": "SQL queries inside loops are forbidden",
+                                "sources": ["AGENTS.md:2"], "authority": "AGENTS.md", "applies_to": ["internal/store"]}]
+        spec["data_access"] = {
+            "query_apis": [{"name": "db", "call": "db.Query(sql, ...)", "bounds": ["LIMIT"],
+                            "sources": ["internal/store/orders.go:3"]}],
+            "entrypoints": [{"name": "LoadOrders", "paths": ["internal/store/orders.go"], "notes": "order batch loader"}],
+        }
+        spec["detectors"] = [
+            {"id": "golangci-lint", "shared": True, "format": "sarif", "evidence_label": "configured",
+             "categories": ["static_safety", "dead_code"],
+             "command": ["golangci-lint", "run", "--output.sarif.path={out}", "{scope_paths}"]},
+            {"id": "go-loop-query", "format": "sarif", "categories": ["data_access"],
+             "path": f"{child_rel}/detectors/go_loop_query.py",
+             "command": [sys.executable, "{manifest_dir}/go_loop_query.py", "{scope_paths}"],
+             "fixtures": {"positive": [f"{child_rel}/fixtures/pos"], "negative": [f"{child_rel}/fixtures/neg"]}},
+        ]
+        spec["gaps"] = []
+        spec["unknowns"] = []
+
+        rendered = child_skill.render(spec, go_repo, child_path, set())
+        self.assertEqual(rendered["status"], "ok", rendered)
+        self.assertEqual(rendered["warnings"], [])
+
+        copied_scripts = sorted(p.name for p in (child_path / "scripts").iterdir())
+        self.assertEqual(copied_scripts, ["code_smell_monitor.py", "local_detectors.py", "monitor_freshness.py"])
+        copied_refs = sorted(p.name for p in (child_path / "references").iterdir())
+        self.assertEqual(copied_refs, ["agent-interpretation.md", "data-access-review.md", "review-workflow.md", "tool_matrix.md"])
+
+        py_only_copies = set(child_skill.copied_sources({"packages": [{"root": ".", "stacks": ["python"]}]}) )
+        self.assertFalse(any(name.endswith(".cjs") for name in py_only_copies))
+        self.assertIn("scripts/python_architecture.py", py_only_copies)
+        ts_only_copies = set(child_skill.copied_sources({"packages": [{"root": ".", "stacks": ["typescript"]}]}) )
+        self.assertNotIn("scripts/python_architecture.py", ts_only_copies)
+        self.assertIn("scripts/data_access.cjs", ts_only_copies)
+
+        validation = child_skill.validate_child(go_repo, child_path, run_fixtures=True)
+        self.assertTrue(validation["valid"], validation)
+        self.assertEqual(len(validation["fixture_checks"]), 2)
+        stale_report = child_skill.stale(go_repo, child_path)
+        self.assertEqual(stale_report["status"], "fresh", stale_report)
+        self.assertFalse(stale_report["update_available"]["available"], stale_report["update_available"])
+
+        bin_dir = Path(self.tmp.name) / "go-bins"
+        bin_dir.mkdir()
+        write(bin_dir / "lizard", "#!/bin/sh\nexit 0\n")
+        write(bin_dir / "jscpd", "#!/bin/sh\nexit 0\n")
+        write(bin_dir / "gitleaks", "#!/bin/sh\nexit 0\n")
+        write(bin_dir / "golangci-lint",
+              "#!/bin/sh\n"
+              "for arg in \"$@\"; do\n"
+              "  case \"$arg\" in --output.sarif.path=*) out=\"${arg#*=}\";; esac\n"
+              "done\n"
+              "printf '{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"golangci-lint\"}},\"results\":[]}]}' > \"$out\"\n")
+        for tool in ("lizard", "jscpd", "gitleaks", "golangci-lint"):
+            (bin_dir / tool).chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
+        run_res = subprocess.run(
+            [sys.executable, f"{child_rel}/scripts/code_smell_monitor.py", "--repo", ".", "--scope", "internal/store",
+             "--install", "never", "--local-detectors", f"{child_rel}/detectors/root.json",
+             "--out", ".code-smell-monitor/go-store", "--child-skill", child_rel],
+            cwd=go_repo, env=env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(run_res.returncode, 0)
+        summary = json.loads((go_repo / ".code-smell-monitor/go-store/summary.json").read_text())
+        self.assertTrue(summary["coverage"]["complete"], summary["coverage"])
+        self.assertEqual(summary["coverage"]["categories"]["data_access"], "covered")
+        self.assertEqual(summary["coverage"]["categories"]["static_safety"], "covered")
+        report_md = (go_repo / ".code-smell-monitor/go-store/code_smell_report.md").read_text()
+        self.assertIn("go-loop-query", report_md)
 
 
 if __name__ == "__main__":

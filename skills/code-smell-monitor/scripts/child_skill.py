@@ -32,25 +32,51 @@ UPSTREAM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from monitor_freshness import (  # noqa: E402  shared with generated children, which carry a copy
     ANALYZER_PATTERNS, AUXILIARY_SCRIPT_EXTENSIONS, DECISION_DIRS, EXTENSIONS, INSTRUCTION_FILES, INVENTORY_SCHEMA,
-    JS_TS_EXTENSIONS, LOCKFILES, MANAGED_RE, MANIFESTS, PACKAGE_JSON_TOOLS, PYPROJECT_TOOLS, SCHEMA, SCRIPT_KEYS,
-    SKILLS_DIRS, SKIP_DIRS, SUPPORTED_STACKS, TEST_FILE_RE, TYPE_STUB_EXTENSIONS,
+    JS_TS_EXTENSIONS, KNOWN_STACKS, LOCKFILES, MANAGED_RE, MANIFESTS, PACKAGE_JSON_TOOLS, PYPROJECT_TOOLS, SCHEMA,
+    SCRIPT_KEYS, SKILLS_DIRS, SKIP_DIRS, SUPPORTED_STACKS, TEST_FILE_RE, TYPE_STUB_EXTENSIONS,
     discover, discovery_digest, freshness, is_git, list_files, manifest_kind, owning_root, read_frontmatter, rel, sha,
 )
 GENERATOR = "code-smell-monitor child_skill.py"
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
-# Files every child carries as its own copies: the analyzers it runs and the references it interprets with.
+# All copyable toolkit files, plus stack-selective subsets so children only carry adapters their stacks use.
 COPIED_SCRIPTS = ["code_smell_monitor.py", "architecture_graph.py", "python_architecture.py", "requirement_interpretation.py",
                   "local_detectors.py", "monitor_freshness.py", "behavioral_redundancy.cjs", "data_access.cjs",
                   "focused_redundancy.py", "compact_redundancy.py", "source_inventory.cjs"]
 COPIED_REFERENCES = ["review-workflow.md", "agent-interpretation.md", "architecture-analysis.md", "redundancy-review.md",
                      "data-access-review.md", "focused-review.md", "tool_matrix.md"]
 
+CORE_SCRIPTS = {"code_smell_monitor.py", "local_detectors.py", "monitor_freshness.py"}
+PYTHON_SCRIPTS = {"architecture_graph.py", "python_architecture.py", "requirement_interpretation.py"}
+JS_SCRIPTS = {"architecture_graph.py", "requirement_interpretation.py", "behavioral_redundancy.cjs",
+              "data_access.cjs", "focused_redundancy.py", "compact_redundancy.py", "source_inventory.cjs"}
+CORE_REFERENCES = {"review-workflow.md", "agent-interpretation.md", "data-access-review.md", "tool_matrix.md"}
+PYTHON_REFERENCES = {"architecture-analysis.md"}
+JS_REFERENCES = {"architecture-analysis.md", "redundancy-review.md", "focused-review.md"}
 
-def copied_sources() -> dict[str, Path]:
-    files = {f"scripts/{name}": UPSTREAM / "scripts" / name for name in COPIED_SCRIPTS}
-    files.update({f"references/{name}": UPSTREAM / "references" / name for name in COPIED_REFERENCES})
+
+def copied_sources(spec: dict[str, Any] | None = None) -> dict[str, Path]:
+    if spec is None:
+        scripts, refs = COPIED_SCRIPTS, COPIED_REFERENCES
+    else:
+        stacks = {s for pkg in spec.get("packages", []) if isinstance(pkg, dict) for s in pkg.get("stacks", [])}
+        uses_arch = any(isinstance(pkg, dict) and pkg.get("architecture") for pkg in spec.get("packages", []))
+        want_scripts = set(CORE_SCRIPTS)
+        want_refs = set(CORE_REFERENCES)
+        if "python" in stacks:
+            want_scripts |= PYTHON_SCRIPTS
+            want_refs |= PYTHON_REFERENCES
+        if {"javascript", "typescript"} & stacks:
+            want_scripts |= JS_SCRIPTS
+            want_refs |= JS_REFERENCES
+        elif uses_arch:
+            want_scripts |= {"architecture_graph.py", "requirement_interpretation.py"}
+            want_refs |= {"architecture-analysis.md"}
+        scripts = [name for name in COPIED_SCRIPTS if name in want_scripts]
+        refs = [name for name in COPIED_REFERENCES if name in want_refs]
+    files = {f"scripts/{name}": UPSTREAM / "scripts" / name for name in scripts}
+    files.update({f"references/{name}": UPSTREAM / "references" / name for name in refs})
     return files
 
 
@@ -113,10 +139,10 @@ def upstream_version() -> str:
 def draft_spec(inventory: dict[str, Any]) -> dict[str, Any]:
     packages = []
     for package in inventory["packages"]:
-        if not package["supported"]:
+        if not package["stacks"]:
             continue
         packages.append({
-            "root": package["root"], "stacks": package["supported"], "install": package["install"],
+            "root": package["root"], "stacks": package["stacks"], "install": package["install"],
             "existing_checks": [f"npm run {key}" for key in package["scripts"]],
             "architecture": False,
             "scopes": [{"name": "package", "paths": [package["root"]], "purpose": "TODO: replace with the smallest meaningful review scopes"}],
@@ -188,7 +214,7 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
         errors.append("skills_dir: outside the repository")
     packages = spec.get("packages")
     if not isinstance(packages, list) or not packages:
-        errors.append("packages: at least one supported package root required (record unsupported stacks in gaps)")
+        errors.append("packages: at least one package root required")
         packages = []
     unique(packages, "root", "packages", errors)
     for index, package in enumerate(packages):
@@ -197,8 +223,8 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
             continue
         check_path(repo, package.get("root"), f"{where}.root", errors, directory=True)
         for stack in package.get("stacks", []):
-            if stack not in SUPPORTED_STACKS:
-                errors.append(f"{where}.stacks: {stack} has no bundled analyzer; record it in gaps")
+            if stack not in KNOWN_STACKS:
+                errors.append(f"{where}.stacks: unknown stack {stack!r}")
         unique(package.get("scopes", []), "name", f"{where}.scopes", errors)
         for number, scope in enumerate(package.get("scopes", [])):
             swhere = f"{where}.scopes[{number}]"
@@ -262,22 +288,30 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
     unique(spec.get("detectors", []), "id", "detectors", errors)
     for index, detector in enumerate(spec.get("detectors", [])):
         where = f"detectors[{index}]"
-        if require(detector, ["id", "command", "categories", "path", "fixtures"], where, errors):
+        required_keys = ["id", "command", "categories"] if isinstance(detector, dict) and detector.get("shared") else \
+            ["id", "command", "categories", "path", "fixtures"]
+        if require(detector, required_keys, where, errors):
             command = detector.get("command")
             if not isinstance(command, list) or not all(isinstance(arg, str) and arg for arg in command):
                 errors.append(f"{where}.command: argv list of strings required")
-            check_path(repo, detector.get("path"), f"{where}.path", errors)
+            fmt = detector.get("format", "csm")
+            if fmt not in ("csm", "sarif"):
+                errors.append(f"{where}.format: 'csm' or 'sarif' required")
+            if detector.get("path") is not None:
+                check_path(repo, detector.get("path"), f"{where}.path", errors)
             roots = {package.get("root") for package in packages if isinstance(package, dict)}
             for root in detector.get("packages", []):
                 if root not in roots:
                     errors.append(f"{where}.packages: {root} is not a listed package root")
-            fixtures = detector.get("fixtures", {})
-            if not isinstance(fixtures, dict) or not fixtures.get("positive") or not fixtures.get("negative"):
-                errors.append(f"{where}.fixtures: positive and negative fixtures required")
-            else:
-                for kind in ("positive", "negative"):
-                    for path in fixtures[kind]:
-                        check_path(repo, path, f"{where}.fixtures.{kind}", errors)
+            fixtures = detector.get("fixtures")
+            if fixtures is not None or not detector.get("shared"):
+                fixtures = fixtures if isinstance(fixtures, dict) else {}
+                if not fixtures.get("positive") or not fixtures.get("negative"):
+                    errors.append(f"{where}.fixtures: positive and negative fixtures required")
+                else:
+                    for kind in ("positive", "negative"):
+                        for path in fixtures[kind]:
+                            check_path(repo, path, f"{where}.fixtures.{kind}", errors)
     for index, gap in enumerate(spec.get("gaps", [])):
         require(gap, ["area", "reason"], f"gaps[{index}]", errors)
     if not isinstance(spec.get("unknowns", []), list):
@@ -368,12 +402,24 @@ def gap_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = None
     force-injected into SKILL.md, because the agent owns repo-specific gap selection and wording.
     """
     gaps: list[dict[str, Any]] = []
+    listed_map = {package["root"]: package for package in (spec or {}).get("packages", []) if isinstance(package, dict)}
     for item in inventory.get("unsupported", []):
         root, _, lang = item.partition(":")
         tokens = [t.lower() for t in (root, lang) if t and t != "."] or [item.lower()]
-        gaps.append({"area": f"stack {item}",
-                     "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage.",
-                     "match_tokens": tokens})
+        if spec is None or root not in listed_map or lang not in listed_map[root].get("stacks", []):
+            gaps.append({"area": f"stack {item}",
+                         "reason": "No deep bundled analyzer; list the stack in packages for universal baseline "
+                                   "checks and native/SARIF detectors, or record the uncovered stack.",
+                         "match_tokens": tokens})
+        else:
+            pkg = listed_map[root]
+            covered_cats = {cat for det in package_detectors(spec, pkg) for cat in det.get("categories", [])}
+            uncovered_cats = sorted({"static_safety", "dead_code"} - covered_cats)
+            if uncovered_cats:
+                gaps.append({"area": f"deep checks in {root} ({lang})",
+                             "reason": "Universal baseline covers complexity, duplication and secrets; configure a "
+                                       f"native/SARIF detector or record {', '.join(uncovered_cats)} gaps.",
+                             "match_tokens": tokens})
     if spec is None and not inventory.get("packages"):
         gaps.append({"area": "package roots", "reason": "No package manifest found; select scopes manually.",
                      "match_tokens": ["package roots"]})
@@ -395,7 +441,7 @@ def gap_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = None
                      "match_tokens": ["skill"]})
     if spec is None:
         return gaps
-    listed = {package["root"] for package in spec.get("packages", [])}
+    listed = set(listed_map)
     for package in inventory.get("packages", []):
         if package["supported"] and package["root"] not in listed:
             gaps.append({"area": f"package {package['root']}",
@@ -406,10 +452,12 @@ def gap_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = None
     apis = data.get("query_apis", [])
     if apis or data.get("entrypoints"):
         for api in apis:
+            target_pkgs = [p for p in spec.get("packages", []) if not api.get("packages") or p["root"] in api["packages"]]
             if not api.get("descriptor"):
-                gaps.append({"area": f"data access: {api['name']}",
-                             "reason": "No descriptor; the bundled data-access detector does not analyze this query API.",
-                             "match_tokens": [api["name"].lower()]})
+                if not target_pkgs or any(not local_data_access_covered(spec, p) for p in target_pkgs):
+                    gaps.append({"area": f"data access: {api['name']}",
+                                 "reason": "No descriptor or local data-access detector analyzes this query API.",
+                                 "match_tokens": [api["name"].lower()]})
             else:
                 for root in api.get("packages", []):
                     pkg = next((p for p in spec.get("packages", []) if p["root"] == root), None)
@@ -555,6 +603,13 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
         "**Done when** each reported finding cites a location and evidence label, and the report states the status, "
         "freshness and coverage gaps for the reviewed scope.\n"
     )
+    all_stacks = {s for pkg in spec.get("packages", []) for s in pkg.get("stacks", [])}
+    req_parts = ["Python 3.10+"]
+    if JS_STACKS & all_stacks:
+        req_parts.append("Node.js with `typescript` resolvable from the package for the JS/TS adapters")
+    if all_stacks - SUPPORTED_STACKS:
+        req_parts.append("`lizard`, `jscpd` and `gitleaks` for universal baseline checks")
+    req_parts.append("the repository's own or SARIF analyzers where commands use them")
     blocks["toolkit"] = (
         "## Toolkit\n\n"
         f"This skill is self-contained. `{child}/scripts/` holds its analyzers and `{child}/references/` its "
@@ -563,8 +618,7 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
         "repository root.\n\n"
         "Freshness (exit 0 fresh, 1 stale):\n\n"
         f"```bash\npython3 {child}/scripts/monitor_freshness.py --repo . --child {child}\n```\n\n"
-        "Requirements: Python 3.10+; Node.js with `typescript` resolvable from the package for the JS/TS adapters; "
-        "the repository's own analyzers where commands use them. Missing tools are reported as unavailable coverage.\n\n"
+        f"Requirements: {'; '.join(req_parts)}. Missing tools are reported as unavailable coverage.\n\n"
         "Result rules (status: first match wins):\n\n" + "\n".join(f"- {rule}" for rule in statuses) + "\n"
     )
     rows, setup = [], []
@@ -633,12 +687,22 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
               f"query-API descriptors for {', '.join(f'`{root}`' for root in shared_roots)}; non-test non-JS/TS source "
               "files or unmatched descriptors in a reviewed scope are reported as `partial`. It was fixture-tested in "
               "`code-smell-monitor` before it was copied.\n\n") if shared_roots else ""
+
+    def _det_source(item: dict[str, Any]) -> str:
+        base = f"`{item['path']}`" if item.get("path") else f"`{item['command'][0]}`"
+        return f"{base} (sarif)" if item.get("format") == "sarif" else base
+
+    def _det_fixtures(item: dict[str, Any]) -> str:
+        fix = item.get("fixtures")
+        if isinstance(fix, dict) and (fix.get("positive") or fix.get("negative")):
+            return f"{len(fix.get('positive', []))} positive / {len(fix.get('negative', []))} negative"
+        return "external tool"
+
     blocks["detectors"] = "## Local detectors\n\n" + shared + (
         "Scope commands pass the package's manifest with `--local-detectors`. Check them against their fixtures with "
         f"`python3 {child}/scripts/local_detectors.py --manifest {child}/detectors/<package>.json --base .`.\n\n"
         + table(["id", "categories", "packages", "source", "fixtures"],
-              [[item["id"], item["categories"], item.get("packages") or "all", f"`{item['path']}`",
-                f"{len(item['fixtures'].get('positive', []))} positive / {len(item['fixtures'].get('negative', []))} negative"]
+              [[item["id"], item["categories"], item.get("packages") or "all", _det_source(item), _det_fixtures(item)]
                for item in detectors])
         + "\nA local detector that fails or is missing makes coverage `incomplete`.\n"
         if detectors else "No project-local detectors.\n")
@@ -804,7 +868,8 @@ def detector_manifests(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
         detectors = package_detectors(spec, package)
         if detectors:
             manifests[f"{slug(package['root'])}.json"] = {"schema": "csm-detectors/1", "detectors": [
-                {key: item[key] for key in ("id", "shared", "command", "categories", "timeout", "fixtures") if key in item}
+                {key: item[key] for key in ("id", "shared", "format", "evidence_label", "command", "categories", "timeout", "fixtures")
+                 if key in item}
                 for item in detectors]}
         descriptors = query_descriptors(spec, package)
         if descriptors:
@@ -859,7 +924,7 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
         previous = json.loads(provenance_path.read_text())
         recorded, previous_generated = previous.get("blocks", {}), previous.get("generated", [])
         previous_copies = previous.get("copied", {}).get("files", {})
-    copies = {name: source.read_bytes() for name, source in copied_sources().items()}
+    copies = {name: source.read_bytes() for name, source in copied_sources(spec).items()}
     edited_copies = sorted(name for name, digest in previous_copies.items()
                            if (target / name).is_file() and sha((target / name).read_bytes()) not in (digest, sha(copies.get(name, b"")))
                            and "copies" not in overwrite and "all" not in overwrite)
@@ -937,8 +1002,9 @@ def stale(repo: Path, child: Path) -> dict[str, Any]:
     result = freshness(repo, child)
     if result["status"] == "error":
         return result
-    copied = load_provenance(child).get("copied", {})
-    current = {name: sha(source.read_bytes()) for name, source in copied_sources().items()}
+    prov = load_provenance(child)
+    copied = prov.get("copied", {})
+    current = {name: sha(source.read_bytes()) for name, source in copied_sources(prov.get("spec")).items()}
     differing = sorted(name for name in set(current) | set(copied.get("files", {}))
                        if current.get(name) != copied.get("files", {}).get(name))
     result["update_available"] = {"available": bool(differing), "copied_contract": copied.get("contract"),

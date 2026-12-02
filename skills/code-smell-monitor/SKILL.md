@@ -11,7 +11,12 @@ description: Meta-skill that generates and maintains a repository-owned code sme
 
 This is a **meta-skill**. Its main product is a **child skill**: a repository-owned `SKILL.md` that records one repository's package roots, review commands, rule selection, governing constraints, data-access paths, local detectors, exceptions and provenance. Later reviews run the child and skip repository discovery.
 
-Each child is **self-contained**. Bootstrap and refresh copy the analyzers and interpretation guides the child runs into its own `scripts/` and `references/`, and record their hashes. A child never calls, links to or requires this skill; it names this skill only as where its refresh comes from. This skill remains the source of those analyzers, the evidence and coverage semantics, and the versioned call contract.
+Each child is **self-contained** and **stack-selective**. Bootstrap and refresh build the child in three layers:
+1. **Universal baseline (20+ languages):** `code_smell_monitor.py`, `local_detectors.py` and `monitor_freshness.py` are copied into every child, providing language-agnostic complexity (`lizard`), duplication (`jscpd`), secret scanning (`gitleaks`), SARIF 2.1.0 ingestion and freshness checks.
+2. **Stack enrichment:** deep Python adapters (`python_architecture.py`) or JS/TS compiler-API adapters (`behavioral_redundancy.cjs`, `data_access.cjs`, `focused_redundancy.py`, `compact_redundancy.py`) are copied only when the child's packages use those stacks; other ecosystems (`go`, `rust`, `java`, `kotlin`, `cpp`, `csharp`, `ruby`, `php`, `swift`, …) wire their native linters (`golangci-lint`, `cargo clippy`, `clang-tidy`, `pmd`, …) directly through SARIF (`"format": "sarif"`) or local detectors without carrying unused `.cjs` files.
+3. **Repository enrichment:** the agent maps repository-specific query APIs, architectural boundaries and governing decisions into declarative multi-language AST rules (`ast-grep` / `opengrep` emitting SARIF), JS/TS `csm-query-apis/1` descriptors, or fixture-tested custom detectors under `detectors/`.
+
+A child never calls, links to or requires this skill; it names this skill only as where its refresh comes from. This skill remains the source of those analyzers, the evidence and coverage semantics, and the versioned call contract.
 
 Scripts own the **predictable mechanics**: deterministic repository inventory and reference hints (`discover`), managed-block rendering and ownership protection (`render`), self-contained input and structural freshness checks (`monitor_freshness.py`), core self-containment validation (`validate`), factual detector-capability columns, and honest runtime coverage statuses (`partial`, `incomplete`, `unavailable`). The agent owns **repository-specific judgment**: deciding scopes, evaluating authority of governing docs, selecting rules, and writing concise, repository-specific coverage `gaps` and `unknowns` in the spec.
 
@@ -56,10 +61,10 @@ Run [review-workflow.md](references/review-workflow.md) directly on the smallest
 
 | Script | Role |
 |---|---|
-| `scripts/code_smell_monitor.py` | Versioned runner: lint, complexity, duplication, dead code, security, architecture and behavioral redundancy, with explicit coverage. |
-| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run` for read-only), `spec`, `stale` (child freshness plus `update_available`), `validate` (`--run-fixtures`, self-containment). |
-| `scripts/monitor_freshness.py` | Repository inventory and the freshness check; copied into every child. |
-| `scripts/local_detectors.py` | Runs a child's project-local detectors (`--local-detectors`) with shared coverage semantics, and checks them against positive and negative fixtures. |
+| `scripts/code_smell_monitor.py` | Versioned runner: universal baseline (`lizard`, `jscpd`, `gitleaks`), deep Python and JS/TS suites, architecture and behavioral redundancy, with explicit coverage. |
+| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run`, stack-selective toolkit copies), `spec`, `stale` (child freshness plus `update_available`), `validate` (`--run-fixtures`, self-containment). |
+| `scripts/monitor_freshness.py` | Polyglot repository inventory and the freshness check; copied into every child. |
+| `scripts/local_detectors.py` | Runs a child's stack, SARIF 2.1.0 (`"format": "sarif"`, `{scope_paths}`) and project-local detectors (`--local-detectors`) with shared coverage semantics, and checks local rules against positive and negative fixtures. |
 | `scripts/focused_redundancy.py`, `compact_redundancy.py` | Bounded evidence pages for redundancy reviews. |
 | `scripts/data_access.cjs` | Descriptor-driven data-access candidates (unbounded reads, client-side pagination, over-fetching, N+1, repeated reads); see [data-access-review.md](references/data-access-review.md). |
 | `scripts/behavioral_redundancy.cjs`, `source_inventory.cjs` | TypeScript compiler-API execution and source-navigation adapters. |
