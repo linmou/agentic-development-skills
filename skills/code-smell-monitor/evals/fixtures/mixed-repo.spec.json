@@ -24,6 +24,9 @@
                   "entrypoints": [{"name": "Dashboard", "paths": ["web/src/pages/Dashboard.tsx"], "notes": "dashboard load"}],
                   "observations": []},
   "detectors": [],
-  "gaps": [{"area": "stack tools:go", "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage."}],
+  "gaps": [
+    {"area": "stack tools:go", "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage."},
+    {"area": "python data access in api", "reason": "api/app/handlers.py queries the database in Python; bundled scripts/data_access.cjs analyzes JS/TS (web) only and no Python data-access detector is configured."}
+  ],
   "unknowns": ["No traces or query plans in the repository; data-access findings stay static_risk."]
 }

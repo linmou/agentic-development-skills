@@ -4,8 +4,8 @@ Intent: record the first real bootstrap → review → refresh run of the `code-
 
 ## Setup
 
-- **Target:** `linmou/PhishingTrainingProgram` at `d167615` (default branch `no_sign_up`), in a fresh worktree on branch `chore/code-smell-monitor-child-skill`. The child skill is committed there as `035b675`. No application, CI or configuration file changed.
-- **Upstream:** this repository's stacked branches for #28 (contract `1.1.0`). The first child (`035b675`) resolved the shared scripts through `CODE_SMELL_MONITOR_HOME`; see *Update 2026-12-01* for the self-contained child that replaced it.
+- **Target:** `linmou/PhishingTrainingProgram` at `d167615` (default branch `no_sign_up`), in a fresh worktree on branch `chore/code-smell-monitor-child-skill`. The child skill is committed there as a single commit, `f6917b4` (the branch was squashed on 2026-12-01). No application, CI or configuration file changed.
+- **Upstream:** this repository's stacked branches for #28 (contract `1.1.0`). The first child version resolved the shared scripts through `CODE_SMELL_MONITOR_HOME`; see *Update 2026-12-01* for the self-contained child that replaced it.
 - **Environment:** `--install never`. TypeScript resolves from the main checkout's `tutor-system/node_modules`, which the worktree uses through an untracked symlink. System `python3` 3.9 ran the generated commands. The analyzer scripts on this path did not need 3.10 features; the documented minimum stays 3.10.
 
 ## Bootstrap
@@ -26,7 +26,7 @@ Intent: record the first real bootstrap → review → refresh run of the `code-
 
 ## Review through the child
 
-Each run started with the child's `stale` check, which reported `fresh` against upstream `1.1.0` with requirement `^1.1.0`. Each then ran the child's scope command unchanged.
+Each run started with the child's freshness check, which reported `fresh`. Each then ran the child's scope command unchanged. In this first child that check was the parent's `stale` command; children are self-contained since the 2026-12-01 update below.
 
 | Scope | Result status | `data_access` | Data-access candidates |
 |---|---|---|---|
@@ -81,7 +81,7 @@ The report never calls these scopes clean.
 
 ## Update 2026-12-01: self-contained child
 
-The child no longer depends on `code-smell-monitor`, matching how pstack's generated verification skills work. Refresh (`spec` → `render`) moved the PTP child to the new format, committed as `78c97c3`:
+The child no longer depends on `code-smell-monitor`, matching how pstack's generated verification skills work. Refresh (`spec` → `render`) moved the PTP child to the new format:
 - It copied 11 scripts and 7 guides into the child.
 - It replaced the `upstream` block with a `toolkit` block in place.
 - It dropped `metadata.requires` and the call examples.
@@ -91,3 +91,13 @@ The `room-state` review then ran with `HOME` set to an empty directory and `CODE
 - The child's freshness script exited 0, and its scope command exited 0.
 - Every analyzer command ran from the child's `scripts/`.
 - The 7 data-access candidates were identical to the earlier run.
+
+## Update 2026-12-01 (audit fixes and script/agent rebalance)
+
+Multi-reviewer audits surfaced child hygiene issues alongside over-reliance on hardcoded script-injected gaps. After refactoring:
+- `spec.gaps` remains repository-specific and agent-judged (6 clean PTP gaps: `javascript outside package roots`, `typescript outside package roots`, `python`, `architecture graph`, `edge-functions resolution` and `ai-api invocations`, with no `.specify`, shell-helper or test-file stack noise), while the *Data access* tables display factual `scripts/data_access.cjs` detector columns per query API and entrypoint.
+- Frontmatter parsing preserves nested `metadata` lists, block scalars, flow values and comments across refresh, and `validate` checks self-containment without rejecting repository script paths.
+- Committed bytecode is removed and `__pycache__/` is prevented via `sys.dont_write_bytecode = True` and a generated `.gitignore`.
+- Governing documents and structural source directories are fingerprinted for self-contained freshness.
+
+The `services`, `room-state` and `pages` review runs in a sanitized `env -i` environment with empty `HOME` and no parent reachable still give the same 27, 7 and 4 candidates, with data-access status `covered` and no unmatched descriptors or unanalyzed languages. The PTP branch is squashed to one commit, `f6917b4`, so its history never contains bytecode.

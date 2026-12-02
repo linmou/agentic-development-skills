@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
+sys.dont_write_bytecode = True  # never leave __pycache__ inside a skill folder
+
 
 PYTHON_TOOLS = {
     "ruff": ["ruff"],

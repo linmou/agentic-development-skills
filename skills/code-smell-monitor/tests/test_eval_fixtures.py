@@ -65,6 +65,11 @@ class EvalFixtureTests(unittest.TestCase):
         repo = self.prepare("review-fresh")
         self.assertTrue(child_skill.validate_child(repo, self.child(repo))["valid"])
         self.assertEqual(child_skill.stale(repo, self.child(repo))["status"], "fresh")
+        skill_text = (self.child(repo) / "SKILL.md").read_text()
+        self.assertIn("stack tools:go", skill_text)
+        self.assertIn("python data access in api", skill_text)
+        spec = json.loads((ROOT / "evals" / "fixtures" / "mixed-repo.spec.json").read_text())
+        self.assertEqual(child_skill.render(spec, repo, self.child(repo), set())["warnings"], [])
 
     def test_stale_scenarios_report_constraint_changes(self):
         for scenario in ("review-stale", "refresh-manual"):
