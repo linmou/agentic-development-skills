@@ -20,4 +20,4 @@ jobs:
       - name: Offline runtime regression tests
         run: python -m unittest discover -s skills/code-smell-monitor/tests -v
       - name: Compile script
-        run: python -m py_compile skills/code-smell-monitor/scripts/code_smell_monitor.py
+        run: python -m py_compile skills/code-smell-monitor/scripts/code_smell_monitor.py skills/code-smell-monitor/scripts/child_skill.py
