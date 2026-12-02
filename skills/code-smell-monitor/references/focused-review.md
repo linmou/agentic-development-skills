@@ -2,6 +2,8 @@
 
 Intent: cover independent source flows and tool-supported candidates without letting the first interesting finding consume the review.
 
+`<skill>` is the directory of the skill this file belongs to.
+
 Use this route for direct advisory reviews of redundancy, unused implementations or repeated execution. General quality scans and versioned caller-contract requests follow [review-workflow.md](review-workflow.md). When a child skill exists, take package roots and scopes from it instead of rediscovering them.
 
 ## Prepare evidence once
@@ -11,7 +13,7 @@ Discover the requested production scope, package roots and instructions. Resolve
 For JS/TS, write or reuse an exact file manifest relative to the package root and run:
 
 ```text
-python3 <this-skill>/scripts/focused_redundancy.py --repo <package-root> --scope-file <manifest> --out <output>
+python3 <skill>/scripts/focused_redundancy.py --repo <package-root> --scope-file <manifest> --out <output>
 ```
 
 This prepares normal/production Knip, scoped clone detection, behavioral candidates and syntax-only source navigation. The overview lists bounded page paths, counts and continuations; read pages separately. Inspect statuses and missing coverage first. A partial result can still supply usable evidence: preserve gaps and continue source review instead of repeatedly repairing or rerunning unchanged analyzers. Raw records remain linked for a concrete question. A source/navigation record is not a finding. For other stacks, use existing equivalent tools and the same review sequence; unavailable evidence stays explicit.

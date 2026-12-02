@@ -2,6 +2,7 @@
 """Offline tests for child_skill.py: inventory, render idempotency, ownership, staleness and validation."""
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -114,27 +115,44 @@ class ChildSkillTests(unittest.TestCase):
         gaps = [gap["area"] for gap in child_skill.draft_spec(inventory)["gaps"]]
         self.assertIn("python outside package roots", gaps)
 
-    def test_render_is_valid_discoverable_and_contract_checked(self):
+    def test_render_is_valid_and_self_contained(self):
         result = self.render()
         self.assertEqual(result["status"], "ok", result)
         text = (self.child / "SKILL.md").read_text()
         self.assertTrue(text.startswith("---\nname: demo-app-code-smell-monitor\n"))
-        self.assertIn("requires: code-smell-monitor@^1.", text)
-        self.assertIn("--repo web --scope src/pages --install never --architecture", text)
+        self.assertNotIn("requires:", text)
+        self.assertNotIn("CODE_SMELL_MONITOR_HOME", text)
+        rel = ".agents/skills/demo-app-code-smell-monitor"
+        self.assertIn(f"python3 {rel}/scripts/code_smell_monitor.py --repo web --scope src/pages --install never --architecture", text)
         self.assertIn("tools:go", text)
+        for name in child_skill.COPIED_SCRIPTS:
+            self.assertTrue((self.child / "scripts" / name).is_file(), name)
+        for name in child_skill.COPIED_REFERENCES:
+            self.assertTrue((self.child / "references" / name).is_file(), name)
+        upstream = str(HERE)
+        for path in self.child.rglob("*"):
+            if path.is_file() and path.name != "provenance.json":
+                self.assertNotIn(upstream, path.read_text(errors="replace"), path)
         validation = child_skill.validate_child(self.repo, self.child)
         self.assertTrue(validation["valid"], validation)
-        checked = subprocess.run([sys.executable, str(CHECKER), str(self.repo / ".agents/skills"), str(HERE.parent),
-                                  "--callee", "code-smell-monitor"], capture_output=True, text=True)
-        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
-        example = self.child / "references/calls/code-smell-monitor/web-pages.json"
-        broken = json.loads(example.read_text())
-        broken["request"]["unknown_flag"] = True
-        example.write_text(json.dumps(broken))
-        checked = subprocess.run([sys.executable, str(CHECKER), str(self.repo / ".agents/skills"), str(HERE.parent),
-                                  "--callee", "code-smell-monitor"], capture_output=True, text=True)
-        self.assertNotEqual(checked.returncode, 0, "checker must see the child as a caller")
-        self.assertIn("demo-app-code-smell-monitor", checked.stdout)
+
+    def test_child_runs_with_only_its_own_files(self):
+        self.render()
+        moved = Path(self.tmp.name) / "elsewhere" / "Demo App"
+        shutil.copytree(self.repo, moved)
+        child = moved / ".agents/skills/demo-app-code-smell-monitor"
+        fresh = subprocess.run([sys.executable, "-I", str(child / "scripts/monitor_freshness.py"), "--repo", str(moved),
+                                "--child", str(child)], capture_output=True, text=True)
+        self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
+        self.assertEqual(json.loads(fresh.stdout)["status"], "fresh")
+        run = subprocess.run([sys.executable, "-I", str(child / "scripts/code_smell_monitor.py"), "--repo", ".", "--scope",
+                              "src/demo", "--install", "never", "--out", ".code-smell-monitor/root-api"],
+                             cwd=moved, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        summary = json.loads((moved / ".code-smell-monitor/root-api/summary.json").read_text())
+        self.assertIn("coverage", summary)
+        self.assertTrue(all(str(child) in " ".join(item["cmd"]) or "behavioral" not in item["name"]
+                            for item in summary["results"]))
 
     def test_rerender_unchanged_inputs_writes_nothing(self):
         self.render()
@@ -194,17 +212,16 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual(accepted["status"], "ok")
         self.assertNotIn("Local tweak.", skill.read_text())
 
-    def test_frontmatter_keeps_foreign_keys_and_requirements(self):
+    def test_frontmatter_keeps_foreign_keys_and_drops_parent_dependency(self):
         self.render()
         skill = self.child / "SKILL.md"
-        skill.write_text(skill.read_text().replace("metadata:\n", "license: MIT\nmetadata:\n  owner: data-team\n")
-                         .replace("requires: code-smell-monitor@", "requires: other-skill@^2.0.0, code-smell-monitor@"))
+        skill.write_text(skill.read_text().replace("metadata:\n", "license: MIT\nmetadata:\n  owner: data-team\n"
+                                                   "  requires: other-skill@^2.0.0, code-smell-monitor@^1.1.0\n"))
         self.render()
         front, _ = child_skill.read_frontmatter(skill.read_text())
         self.assertEqual(front["license"], "MIT")
         self.assertEqual(front["metadata"]["owner"], "data-team")
-        self.assertIn("other-skill@^2.0.0", front["metadata"]["requires"])
-        self.assertEqual(front["metadata"]["requires"].count("code-smell-monitor@"), 1)
+        self.assertEqual(front["metadata"]["requires"], "other-skill@^2.0.0")
 
     def test_spec_validation_rejects_unsupported_claims(self):
         spec = json.loads(json.dumps(self.spec))
@@ -238,18 +255,54 @@ class ChildSkillTests(unittest.TestCase):
         self.assertFalse(self.child.exists())
         self.assertTrue((out / "demo-app-code-smell-monitor/SKILL.md").is_file())
 
-    def test_incompatible_upstream_is_reported_not_ignored(self):
+    def test_copied_toolkit_edits_and_updates_are_reported(self):
         self.render()
-        with mock.patch.object(child_skill, "upstream_version", return_value="2.0.0"):
-            report = child_skill.stale(self.repo, self.child)
-            validation = child_skill.validate_child(self.repo, self.child)
-        self.assertEqual(report["status"], "incompatible")
-        self.assertFalse(report["upstream"]["compatible"])
-        self.assertFalse(validation["valid"])
-        with mock.patch.object(child_skill, "upstream_version", return_value="1.9.0"):
-            report = child_skill.stale(self.repo, self.child)
-        self.assertEqual(report["status"], "stale")
-        self.assertIn("upstream", report["affected_blocks"])
+        report = child_skill.stale(self.repo, self.child)
+        self.assertEqual(report["status"], "fresh")
+        self.assertFalse(report["update_available"]["available"])
+        copy = self.child / "references/tool_matrix.md"
+        copy.write_text(copy.read_text() + "\nlocal note\n")
+        report = child_skill.stale(self.repo, self.child)
+        self.assertEqual(report["status"], "fresh")
+        self.assertEqual(report["modified_copies"], ["references/tool_matrix.md"])
+        self.assertFalse(report["update_available"]["available"])
+        refused = self.render()
+        self.assertEqual(refused["status"], "error")
+        self.assertIn("references/tool_matrix.md", refused["errors"][0])
+        self.assertEqual(self.render(overwrite=["copies"])["written"], ["references/tool_matrix.md"])
+        self.assertEqual(child_skill.stale(self.repo, self.child)["modified_copies"], [])
+        newer = Path(self.tmp.name) / "newer_tool_matrix.md"
+        newer.write_text("updated upstream guide\n")
+        sources = dict(child_skill.copied_sources(), **{"references/tool_matrix.md": newer})
+        with mock.patch.object(child_skill, "copied_sources", return_value=sources):
+            update = child_skill.stale(self.repo, self.child)["update_available"]
+            self.assertEqual((update["available"], update["files"]), (True, ["references/tool_matrix.md"]))
+            self.assertEqual(self.render()["written"], ["provenance.json", "references/tool_matrix.md"])
+        self.assertEqual(copy.read_text(), "updated upstream guide\n")
+
+    def test_renamed_and_retired_blocks_from_older_children(self):
+        self.render()
+        skill = self.child / "SKILL.md"
+        text = skill.read_text()
+        old_toolkit = child_skill.MANAGED_RE.search(text[text.index("managed=toolkit") - 20:]).group(0)
+        legacy = text.replace(old_toolkit, "<!-- csm:begin managed=upstream -->\n## Shared analyzers\n\nold\n"
+                                           "<!-- csm:end managed=upstream -->\n\n<!-- csm:begin managed=retired -->\nx\n"
+                                           "<!-- csm:end managed=retired -->")
+        skill.write_text(legacy)
+        provenance = json.loads((self.child / "provenance.json").read_text())
+        provenance["blocks"].update({"upstream": child_skill.sha("## Shared analyzers\n\nold\n"), "retired": child_skill.sha("x\n")})
+        (self.child / "provenance.json").write_text(json.dumps(provenance))
+        self.assertEqual(self.render()["status"], "ok")
+        self.assertEqual(skill.read_text(), text)
+
+    def test_legacy_child_files_are_removed_on_refresh(self):
+        self.render()
+        provenance = json.loads((self.child / "provenance.json").read_text())
+        legacy = "references/calls/code-smell-monitor/root-api.json"
+        write(self.child / legacy, "{}")
+        provenance["generated"].append(legacy)
+        (self.child / "provenance.json").write_text(json.dumps(provenance))
+        self.assertIn(legacy, self.render()["removed"])
 
     def test_git_inventory_respects_ignore(self):
         subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
@@ -275,8 +328,6 @@ class ChildSkillTests(unittest.TestCase):
         self.assertFalse((detectors / "web.json").exists())
         text = (self.child / "SKILL.md").read_text()
         self.assertIn(f"--local-detectors {rel}/detectors/root.json", text)
-        example = json.loads((self.child / "references/calls/code-smell-monitor/root-api.json").read_text())
-        self.assertEqual(example["request"]["local_detectors"], f"{rel}/detectors/root.json")
         validation = child_skill.validate_child(self.repo, self.child, run_fixtures=True)
         self.assertTrue(validation["valid"], validation)
         self.assertEqual([check["ok"] for check in validation["fixture_checks"]], [True, True])
@@ -305,11 +356,11 @@ class ChildSkillTests(unittest.TestCase):
         self.render()
         manifest = json.loads((detectors / "web.json").read_text())["detectors"][0]
         self.assertEqual((manifest["id"], manifest["shared"]), ("data-access", True))
-        self.assertIn("{upstream}/data_access.cjs", manifest["command"])
+        self.assertIn("{scripts}/data_access.cjs", manifest["command"])
         descriptors = json.loads((detectors / "web.query-apis.json").read_text())
         self.assertEqual(descriptors["observations"][0]["file"], "src/pages/Home.tsx")
         text = (self.child / "SKILL.md").read_text()
-        self.assertIn("shared `data-access` detector", text)
+        self.assertIn("The `data-access` detector (`scripts/data_access.cjs`)", text)
         self.assertIn("web/traces/home.json", text)
         validation = child_skill.validate_child(self.repo, self.child, run_fixtures=True)
         self.assertTrue(validation["valid"], validation)
@@ -322,12 +373,6 @@ class ChildSkillTests(unittest.TestCase):
         errors = "\n".join(child_skill.validate_spec(bad, self.repo))
         self.assertIn("methods or functions required", errors)
         self.assertIn("missing.json does not exist", errors)
-
-    def test_caret_ranges(self):
-        self.assertTrue(child_skill.satisfies("1.2.3", "^1.1.0"))
-        self.assertFalse(child_skill.satisfies("1.0.9", "^1.1.0"))
-        self.assertFalse(child_skill.satisfies("2.0.0", "^1.1.0"))
-        self.assertTrue(child_skill.satisfies("1.1.0", "1.1.0"))
 
 
 if __name__ == "__main__":

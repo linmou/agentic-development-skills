@@ -26,63 +26,33 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "csm-child/1"
-INVENTORY_SCHEMA = "csm-inventory/1"
 UPSTREAM = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from monitor_freshness import (  # noqa: E402  shared with generated children, which carry a copy
+    ANALYZER_PATTERNS, DECISION_DIRS, EXTENSIONS, INSTRUCTION_FILES, INVENTORY_SCHEMA, LOCKFILES, MANAGED_RE,
+    MANIFESTS, PACKAGE_JSON_TOOLS, PYPROJECT_TOOLS, SCHEMA, SCRIPT_KEYS, SKILLS_DIRS, SKIP_DIRS, SUPPORTED_STACKS,
+    discover, discovery_digest, freshness, is_git, list_files, owning_root, read_frontmatter, rel, sha,
+)
 GENERATOR = "code-smell-monitor/scripts/child_skill.py"
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
-SKIP_DIRS = {
-    ".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", "build", ".next",
-    ".nuxt", ".code-smell-monitor", ".tox", ".mypy_cache", ".ruff_cache", ".pytest_cache",
-    "coverage", ".turbo", ".cache", "target", "vendor", ".serena", ".idea", ".vscode",
-}
-MANIFESTS = {
-    "package.json": "javascript", "pyproject.toml": "python", "setup.py": "python",
-    "setup.cfg": "python", "requirements.txt": "python", "go.mod": "go", "Cargo.toml": "rust",
-    "pom.xml": "java", "build.gradle": "java", "build.gradle.kts": "kotlin", "Gemfile": "ruby",
-    "composer.json": "php", "deno.json": "typescript",
-}
-LOCKFILES = {
-    "package-lock.json": "npm ci", "pnpm-lock.yaml": "pnpm install --frozen-lockfile",
-    "yarn.lock": "yarn install --immutable", "bun.lockb": "bun install --frozen-lockfile",
-    "bun.lock": "bun install --frozen-lockfile", "poetry.lock": "poetry install",
-    "uv.lock": "uv sync --frozen", "Pipfile.lock": "pipenv sync", "go.sum": "", "Cargo.lock": "",
-}
-EXTENSIONS = {
-    ".py": "python", ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript",
-    ".cts": "typescript", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript",
-    ".cjs": "javascript", ".go": "go", ".rs": "rust", ".java": "java", ".kt": "kotlin",
-    ".rb": "ruby", ".php": "php", ".cs": "csharp", ".swift": "swift", ".sql": "sql",
-}
-SUPPORTED_STACKS = {"python", "javascript", "typescript"}
-ANALYZER_PATTERNS = [
-    (re.compile(r"^(eslint\.config\.(js|cjs|mjs|ts)|\.eslintrc(\..+)?)$"), "eslint"),
-    (re.compile(r"^tsconfig(\..+)?\.json$"), "tsc"),
-    (re.compile(r"^(knip\.(json|jsonc|ts|js)|\.knip\.jsonc?)$"), "knip"),
-    (re.compile(r"^\.dependency-cruiser\.(js|cjs|mjs|json)$"), "dependency-cruiser"),
-    (re.compile(r"^\.jscpd\.json$"), "jscpd"),
-    (re.compile(r"^biome\.jsonc?$"), "biome"),
-    (re.compile(r"^\.?ruff\.toml$"), "ruff"),
-    (re.compile(r"^\.?mypy\.ini$"), "mypy"),
-    (re.compile(r"^\.?pylintrc$"), "pylint"),
-    (re.compile(r"^\.flake8$"), "flake8"),
-    (re.compile(r"^\.bandit$"), "bandit"),
-    (re.compile(r"^\.gitleaks\.toml$"), "gitleaks"),
-    (re.compile(r"^\.?semgrep\.ya?ml$"), "semgrep"),
-    (re.compile(r"^\.golangci\.ya?ml$"), "golangci-lint"),
-    (re.compile(r"^\.pre-commit-config\.yaml$"), "pre-commit"),
-    (re.compile(r"^sonar-project\.properties$"), "sonar"),
-]
-PYPROJECT_TOOLS = ("ruff", "mypy", "vulture", "bandit", "pylint", "pyright", "radon")
-PACKAGE_JSON_TOOLS = {"eslintConfig": "eslint", "knip": "knip", "jscpd": "jscpd", "prettier": "prettier"}
-INSTRUCTION_FILES = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTRIBUTING.md", "ARCHITECTURE.md", ".cursorrules"}
-DECISION_DIRS = {"adr", "adrs", "decisions", "architecture", "rfc", "rfcs", "design"}
-SKILLS_DIRS = [".agents/skills", ".claude/skills", ".codex/skills", ".cursor/skills", ".github/skills", "skills"]
-SCRIPT_KEYS = ("lint", "typecheck", "type-check", "check", "test")
+
+# Files every child carries as its own copies: the analyzers it runs and the references it interprets with.
+COPIED_SCRIPTS = ["code_smell_monitor.py", "architecture_graph.py", "python_architecture.py", "requirement_interpretation.py",
+                  "local_detectors.py", "monitor_freshness.py", "behavioral_redundancy.cjs", "data_access.cjs",
+                  "focused_redundancy.py", "compact_redundancy.py", "source_inventory.cjs"]
+COPIED_REFERENCES = ["review-workflow.md", "agent-interpretation.md", "architecture-analysis.md", "redundancy-review.md",
+                     "data-access-review.md", "focused-review.md", "tool_matrix.md"]
+
+
+def copied_sources() -> dict[str, Path]:
+    files = {f"scripts/{name}": UPSTREAM / "scripts" / name for name in COPIED_SCRIPTS}
+    files.update({f"references/{name}": UPSTREAM / "references" / name for name in COPIED_REFERENCES})
+    return files
+
 
 # Managed blocks, in document order, and the spec sections each renders.
-BLOCKS = ["workflow", "upstream", "packages", "analyzers", "rules", "constraints",
+BLOCKS = ["workflow", "toolkit", "packages", "analyzers", "rules", "constraints",
           "data-access", "detectors", "coverage", "provenance"]
 MANUAL = {
     "manual-rules": "## Manual rules\n\nRules maintained by people. Refresh never rewrites this section.\n\n"
@@ -91,15 +61,10 @@ MANUAL = {
                   "Refresh never rewrites this section.\n\n"
                   "| id | location | finding or rule | justification | owner | review by |\n|---|---|---|---|---|---|\n",
 }
-MANAGED_RE = re.compile(r"<!-- csm:begin managed=([a-z-]+) -->\n(.*?)<!-- csm:end managed=\1 -->", re.S)
 MANUAL_RE = re.compile(r"<!-- csm:begin manual=([a-z-]+) -->\n(.*?)<!-- csm:end manual=\1 -->", re.S)
 
 
 # ---------------------------------------------------------------- helpers
-
-def sha(data: bytes | str) -> str:
-    return hashlib.sha256(data.encode() if isinstance(data, str) else data).hexdigest()
-
 
 def dumps(value: Any) -> str:
     return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
@@ -122,11 +87,6 @@ def table(header: list[str], rows: list[list[Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def rel(path: Path, root: Path) -> str:
-    text = path.relative_to(root).as_posix()
-    return text or "."
-
-
 def inside(repo: Path, value: str) -> Path | None:
     target = (repo / value).resolve()
     try:
@@ -145,71 +105,7 @@ def upstream_version() -> str:
     return json.loads((UPSTREAM / "contract.json").read_text())["version"]
 
 
-def caret(version: str) -> str:
-    major, minor, _ = version.split(".")
-    return f"^{major}.{minor}.0"
-
-
-def satisfies(version: str, requirement: str) -> bool:
-    """Support the caret ranges this tool generates (and exact versions)."""
-    have = tuple(int(part) for part in version.split("."))
-    if requirement.startswith("^"):
-        want = tuple(int(part) for part in requirement[1:].split("."))
-        if want[0] == 0:
-            return have[:2] == want[:2] and have >= want
-        return have[0] == want[0] and have >= want
-    return have == tuple(int(part) for part in requirement.lstrip("=").split("."))
-
-
 # ---------------------------------------------------------------- discovery
-
-def list_files(repo: Path) -> list[str]:
-    try:
-        result = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=repo,
-                                capture_output=True, check=True)
-        files = [item for item in result.stdout.decode("utf-8", "replace").split("\0") if item]
-        files = [item for item in files if not SKIP_DIRS.intersection(Path(item).parts[:-1])]
-        return sorted(item for item in files if (repo / item).is_file())
-    except (OSError, subprocess.CalledProcessError):
-        found = []
-        for current, dirs, names in os.walk(repo):
-            dirs[:] = sorted(name for name in dirs if name not in SKIP_DIRS)
-            base = Path(current)
-            found += [rel(base / name, repo) for name in names]
-        return sorted(found)
-
-
-def is_git(repo: Path) -> bool:
-    return subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=repo,
-                          capture_output=True).returncode == 0
-
-
-def read_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    """Parse the simple YAML subset skills use: top-level scalars and one-level maps."""
-    if not text.startswith("---\n"):
-        return {}, text
-    end = text.find("\n---\n", 4)
-    if end < 0:
-        return {}, text
-    data: dict[str, Any] = {}
-    parent: str | None = None
-    for line in text[4:end].splitlines():
-        if not line.strip():
-            continue
-        if line.startswith((" ", "\t")) and parent is not None:
-            key, _, value = line.strip().partition(":")
-            data[parent][key.strip()] = value.strip()
-            continue
-        key, _, value = line.partition(":")
-        key, value = key.strip(), value.strip()
-        if value:
-            data[key] = value
-            parent = None
-        else:
-            data[key] = {}
-            parent = key
-    return data, text[end + 5:]
-
 
 def write_frontmatter(data: dict[str, Any]) -> str:
     lines = ["---"]
@@ -220,114 +116,6 @@ def write_frontmatter(data: dict[str, Any]) -> str:
         else:
             lines.append(f"{key}: {value}")
     return "\n".join(lines + ["---", ""])
-
-
-def owning_root(path: str, roots: list[str]) -> str | None:
-    best = None
-    for root in roots:
-        if root == "." or path == root or path.startswith(root + "/"):
-            if best is None or len(root) > len(best):
-                best = root
-    return best
-
-
-def discover(repo: Path) -> dict[str, Any]:
-    # Skills (including this child's detectors and fixtures) are not application code.
-    files = [item for item in list_files(repo) if not any(item.startswith(prefix + "/") for prefix in SKILLS_DIRS)]
-    names = {item: Path(item).name for item in files}
-    roots = sorted({rel((repo / item).parent, repo) for item, name in names.items() if name in MANIFESTS})
-    packages = []
-    for root in roots:
-        base = repo / root
-        manifests = sorted(name for name in MANIFESTS if (base / name).is_file())
-        stacks = {MANIFESTS[name] for name in manifests}
-        counts: dict[str, int] = {}
-        for item in files:
-            if owning_root(item, roots) == root and Path(item).suffix in EXTENSIONS:
-                kind = EXTENSIONS[Path(item).suffix]
-                counts[kind] = counts.get(kind, 0) + 1
-        stacks |= {kind for kind, count in counts.items() if kind != "sql" and count}
-        if (base / "tsconfig.json").is_file():
-            stacks.add("typescript")
-        lockfile = next((name for name in LOCKFILES if (base / name).is_file()), None)
-        scripts = {}
-        if (base / "package.json").is_file():
-            try:
-                declared = json.loads((base / "package.json").read_text()).get("scripts", {}) or {}
-            except json.JSONDecodeError:
-                declared = {}
-            scripts = {key: declared[key] for key in SCRIPT_KEYS if key in declared}
-        packages.append({
-            "root": root, "manifests": manifests, "stacks": sorted(stacks), "file_counts": counts,
-            "lockfile": lockfile, "install": LOCKFILES.get(lockfile or "", "") or None,
-            "scripts": scripts, "supported": sorted(stacks & SUPPORTED_STACKS),
-            "unsupported": sorted(stacks - SUPPORTED_STACKS - {"sql"}),
-        })
-    analyzers = []
-    for item, name in names.items():
-        tool = next((tool for pattern, tool in ANALYZER_PATTERNS if pattern.match(name)), None)
-        if tool is None and name == "pyproject.toml":
-            text = (repo / item).read_text(errors="replace")
-            for candidate in PYPROJECT_TOOLS:
-                if f"[tool.{candidate}" in text:
-                    analyzers.append({"path": item, "analyzer": candidate, "package": owning_root(item, roots)})
-        elif tool is None and name == "package.json":
-            try:
-                manifest = json.loads((repo / item).read_text())
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                manifest = {}
-            for key, candidate in PACKAGE_JSON_TOOLS.items():
-                if isinstance(manifest, dict) and key in manifest:
-                    analyzers.append({"path": item, "analyzer": candidate, "package": owning_root(item, roots)})
-        elif tool:
-            analyzers.append({"path": item, "analyzer": tool, "package": owning_root(item, roots)})
-    unowned: dict[str, dict[str, Any]] = {}
-    for item in files:
-        kind = EXTENSIONS.get(Path(item).suffix)
-        if kind and kind != "sql" and owning_root(item, roots) is None:
-            entry = unowned.setdefault(kind, {"files": 0, "dirs": set()})
-            entry["files"] += 1
-            entry["dirs"].add(Path(item).parts[0] if len(Path(item).parts) > 1 else ".")
-    unowned_sources = {kind: {"files": entry["files"], "dirs": sorted(entry["dirs"])} for kind, entry in sorted(unowned.items())}
-    instructions = sorted(item for item, name in names.items() if name in INSTRUCTION_FILES)
-    decision_dirs = sorted({str(Path(item).parent) for item in files
-                            if Path(item).parent.name.lower() in DECISION_DIRS and item.endswith((".md", ".mdx", ".rst", ".txt"))})
-    skills_dirs = []
-    for candidate in SKILLS_DIRS:
-        base = repo / candidate
-        if base.is_dir():
-            count = sum(1 for child in base.iterdir() if (child / "SKILL.md").is_file())
-            if count or candidate != "skills":
-                skills_dirs.append({"path": candidate, "skills": count})
-    children = []
-    for entry in skills_dirs:
-        for child in sorted((repo / entry["path"]).iterdir()):
-            skill = child / "SKILL.md"
-            if skill.is_file():
-                front, _ = read_frontmatter(skill.read_text(errors="replace"))
-                meta = front.get("metadata") if isinstance(front.get("metadata"), dict) else {}
-                if SCHEMA in str(meta.get("generated-by", "")):
-                    children.append(rel(child, repo))
-    proposed = max(skills_dirs, key=lambda entry: entry["skills"])["path"] if skills_dirs else None
-    unsupported = sorted({f"{package['root']}:{stack}" for package in packages for stack in package["unsupported"]})
-    return {
-        "schema": INVENTORY_SCHEMA, "repo_name": repo.resolve().name, "is_git": is_git(repo),
-        "writable": os.access(repo, os.W_OK), "file_count": len(files), "packages": packages,
-        "analyzer_configs": analyzers, "instruction_candidates": instructions,
-        "decision_dir_candidates": decision_dirs, "skills_dirs": skills_dirs,
-        "proposed_skills_dir": proposed, "existing_children": children, "unsupported": unsupported,
-        "unowned_sources": unowned_sources,
-        "note": "Inventory facts only. Instruction and decision candidates have unknown authority until the agent reads them.",
-    }
-
-
-def discovery_digest(inventory: dict[str, Any]) -> dict[str, Any]:
-    """The structural facts whose change makes a child stale."""
-    return {
-        "package_roots": [package["root"] for package in inventory["packages"]],
-        "stacks": {package["root"]: package["stacks"] for package in inventory["packages"]},
-        "analyzer_configs": sorted(f"{item['path']}#{item['analyzer']}" for item in inventory["analyzer_configs"]),
-    }
 
 
 def draft_spec(inventory: dict[str, Any]) -> dict[str, Any]:
@@ -537,7 +325,7 @@ def package_detectors(spec: dict[str, Any], package: dict[str, Any]) -> list[dic
     detectors = [item for item in spec.get("detectors", []) if not item.get("packages") or package["root"] in item["packages"]]
     if query_descriptors(spec, package):
         detectors.insert(0, {"id": "data-access", "shared": True, "categories": ["data_access"], "command": [
-            "node", "{upstream}/data_access.cjs", "--repo", "{repo}", "--scope-file", "{scope_file}", "--out", "{out}",
+            "node", "{scripts}/data_access.cjs", "--repo", "{repo}", "--scope-file", "{scope_file}", "--out", "{out}",
             "--query-apis", f"{{manifest_dir}}/{slug(package['root'])}.query-apis.json"]})
     return detectors
 
@@ -564,7 +352,7 @@ FLAGS = {"repo": "--repo", "scope": "--scope", "install": "--install", "architec
 
 
 def scope_command(spec: dict[str, Any], package: dict[str, Any], scope: dict[str, Any]) -> str:
-    parts = ['python3 "$CODE_SMELL_MONITOR_HOME/scripts/code_smell_monitor.py"']
+    parts = [f"python3 {spec['skills_dir']}/{skill_name(spec)}/scripts/code_smell_monitor.py"]
     request = scope_request(spec, package, scope)
     for key in [key for key in FLAGS if key in request]:
         value = request[key]
@@ -606,35 +394,37 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str) -> dict[str, s
     name = skill_name(spec)
     child = f"{spec['skills_dir']}/{name}"
     blocks: dict[str, str] = {}
+    statuses = json.loads((UPSTREAM / "contract.json").read_text())["rules"]
     blocks["workflow"] = (
         "## Review workflow\n\n"
-        "Every review runs this sequence; it never re-runs the upstream meta-skill's repository discovery.\n\n"
-        "1. **Check freshness.** Run the `stale` command in *Shared analyzers*. `fresh` → continue. `stale` → name the affected "
-        "sections in the report and treat them as provisional; refresh them through the upstream `code-smell-monitor` "
-        "*Refresh* mode when the repository is writable. `incompatible` or a missing upstream → stop with status `error`.\n"
+        "Every review runs this sequence with this skill's own files; it needs no other skill.\n\n"
+        "1. **Check freshness.** Run the freshness command in *Toolkit*. `fresh` → continue. `stale` → name the "
+        "affected sections in the report and treat them as provisional; bringing them back in line is a refresh "
+        "(the `code-smell-monitor` skill's *Refresh* mode), not part of the review. `modified_copies` → report that "
+        "the copied toolkit was edited locally.\n"
         "2. **Pick the smallest scope** from *Package roots and commands* that covers the change or question; add paths "
         "only when the question needs them.\n"
-        "3. **Run the scope command** and read its result `status` per the upstream call contract "
-        "(`complete`, `incomplete`, `blocking_violations`, `error`). Run listed local detectors for the same scope.\n"
-        "4. **Interpret** findings with *Rule selection*, *Architecture and data-access constraints*, *Manual rules* "
-        "and the upstream `references/review-workflow.md`. Findings matching *Justified exceptions* are reported as "
+        "3. **Run the scope command** and read its result `status` with *Toolkit → Result rules*. Local detectors run "
+        "inside the same command.\n"
+        f"4. **Interpret** findings with *Rule selection*, *Architecture and data-access constraints*, *Manual rules* "
+        f"and `{child}/references/review-workflow.md`. Findings matching *Justified exceptions* are reported as "
         "`excepted`.\n"
         "5. **Report** in the run's `code_smell_report.md`: status, scope, commands, findings with evidence labels, "
         "excepted findings, and every *Coverage gaps* entry that touches the scope.\n\n"
         "**Done when** each reported finding cites a location and evidence label, and the report states the status, "
         "freshness and coverage gaps for the reviewed scope.\n"
     )
-    blocks["upstream"] = (
-        "## Shared analyzers\n\n"
-        "This skill reuses the shared `code-smell-monitor` analyzers and evidence semantics; it ships no copy of them. "
-        "Resolve them once per session (set `CODE_SMELL_MONITOR_HOME` to override the linked location):\n\n"
-        "```bash\n"
-        'export CODE_SMELL_MONITOR_HOME="${CODE_SMELL_MONITOR_HOME:-$(for d in "$HOME/.agents/skills" "$HOME/.claude/skills" '
-        '"$HOME/.codex/skills"; do [ -f "$d/code-smell-monitor/contract.json" ] && echo "$d/code-smell-monitor" && break; done)}"\n'
-        f'python3 "$CODE_SMELL_MONITOR_HOME/scripts/child_skill.py" stale --repo . --child {child}\n'
-        "```\n\n"
-        f"Generated against upstream contract `{version}`; `metadata.requires` states the compatible range. "
-        "A missing upstream or an incompatible version is an `error`, never a reason to fall back to an ad hoc scan.\n"
+    blocks["toolkit"] = (
+        "## Toolkit\n\n"
+        f"This skill is self-contained. `{child}/scripts/` holds its analyzers and `{child}/references/` its "
+        f"interpretation guides, copied from `code-smell-monitor` contract `{version}`; `provenance.json` records "
+        "their hashes. Put project-specific logic in `detectors/`, not in the copies. Run everything from the "
+        "repository root.\n\n"
+        "Freshness (exit 0 fresh, 1 stale):\n\n"
+        f"```bash\npython3 {child}/scripts/monitor_freshness.py --repo . --child {child}\n```\n\n"
+        "Requirements: Python 3.10+; Node.js with `typescript` resolvable from the package for the JS/TS adapters; "
+        "the repository's own analyzers where commands use them. Missing tools are reported as unavailable coverage.\n\n"
+        "Result rules (status: first match wins):\n\n" + "\n".join(f"- {rule}" for rule in statuses) + "\n"
     )
     rows, setup = [], []
     for package in spec["packages"]:
@@ -646,8 +436,8 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str) -> dict[str, s
             rows.append([f"`{package['root']}`", scope["name"], scope["purpose"], f"`{scope_command(spec, package, scope)}`"])
     blocks["packages"] = (
         "## Package roots and commands\n\n"
-        "Run from the repository root. Each command is one versioned upstream Request; keep its flags unchanged when "
-        "comparing runs and add a suffix to `--out` for a before/after pair.\n\n" + table(["package root", "scope", "purpose", "command"], rows)
+        "Run from the repository root. Keep a command's flags unchanged when comparing runs and add a suffix to `--out` "
+        "for a before/after pair.\n\n" + table(["package root", "scope", "purpose", "command"], rows)
         + ("\nSetup and existing checks:\n\n" + "\n".join(setup) + "\n" if setup else "")
     )
     analyzers = spec.get("analyzers", [])
@@ -694,17 +484,18 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str) -> dict[str, s
     blocks["data-access"] = text
     detectors = spec.get("detectors", [])
     shared_roots = [package["root"] for package in spec["packages"] if query_descriptors(spec, package)]
-    shared = ("The shared `data-access` detector (`data_access.cjs`) runs with the *Data access* query-API descriptors "
-              f"for {', '.join(f'`{root}`' for root in shared_roots)}; it is fixture-tested upstream.\n\n") if shared_roots else ""
+    shared = ("The `data-access` detector (`scripts/data_access.cjs`) runs with the *Data access* query-API descriptors "
+              f"for {', '.join(f'`{root}`' for root in shared_roots)}; it was fixture-tested in `code-smell-monitor` "
+              "before it was copied.\n\n") if shared_roots else ""
     blocks["detectors"] = "## Local detectors\n\n" + shared + (
         "Scope commands pass the package's manifest with `--local-detectors`. Check them against their fixtures with "
-        f"`python3 \"$CODE_SMELL_MONITOR_HOME/scripts/child_skill.py\" validate --repo . --child {child} --run-fixtures`.\n\n"
+        f"`python3 {child}/scripts/local_detectors.py --manifest {child}/detectors/<package>.json --base .`.\n\n"
         + table(["id", "categories", "packages", "source", "fixtures"],
               [[item["id"], item["categories"], item.get("packages") or "all", f"`{item['path']}`",
                 f"{len(item['fixtures'].get('positive', []))} positive / {len(item['fixtures'].get('negative', []))} negative"]
                for item in detectors])
         + "\nA local detector that fails or is missing makes coverage `incomplete`.\n"
-        if detectors else ("No project-local detectors.\n" if shared_roots else "None. Shared analyzers cover the selected rules.\n"))
+        if detectors else ("No project-local detectors.\n" if shared_roots else "None. The copied analyzers cover the selected rules.\n"))
     gaps, unknowns = spec.get("gaps", []), spec.get("unknowns", [])
     blocks["coverage"] = "## Coverage gaps and unknowns\n\nCarry every entry touching the reviewed scope into the report.\n\n" + (
         table(["area", "reason"], [[gap["area"], gap["reason"]] for gap in gaps]) if gaps else "No coverage gaps recorded.\n") + (
@@ -713,8 +504,8 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str) -> dict[str, s
     listed = sorted({path for paths in inputs.values() for path in paths})
     blocks["provenance"] = (
         "## Provenance\n\n"
-        f"Generated by `{GENERATOR}` ({SCHEMA}) against upstream contract `{version}`. `provenance.json` holds the "
-        "spec, input fingerprints and block hashes that `stale` compares.\n\n"
+        f"Generated by `{GENERATOR}` ({SCHEMA}) from `code-smell-monitor` contract `{version}`. `provenance.json` "
+        "holds the spec, input fingerprints, block hashes and copied-file hashes that the freshness check compares.\n\n"
         + (f"Fingerprinted inputs ({len(listed)}): " + ", ".join(f"`{path}`" for path in listed) + "\n" if listed else "")
     )
     return blocks
@@ -738,38 +529,22 @@ def frontmatter_for(spec: dict[str, Any], version: str, existing: dict[str, Any]
     name = skill_name(spec)
     description = (f"Repository-specific code smell monitoring for {spec['repo_name']}. Use for scoped code quality, "
                    "redundant code or execution, data-access, dependency and architecture smell review in this "
-                   "repository; runs the shared code-smell-monitor analyzers with this repository's package roots, "
-                   "rule selection and constraints.")
+                   "repository, using its own copied analyzers with this repository's package roots, rule selection "
+                   "and constraints.")
     data = dict(existing)
     data["name"], data["description"] = name, description
     meta = dict(existing.get("metadata") or {})
     requires = [item.strip() for item in str(meta.get("requires", "")).split(",") if item.strip()]
     requires = [item for item in requires if not item.startswith("code-smell-monitor@")]
-    meta["requires"] = ", ".join([f"code-smell-monitor@{caret(version)}", *requires])
+    if requires:
+        meta["requires"] = ", ".join(requires)
+    else:
+        meta.pop("requires", None)
     meta["generated-by"] = f"{GENERATOR} ({SCHEMA})"
     data["metadata"] = meta
     ordered = {key: data[key] for key in ("name", "description")}
     ordered.update({key: value for key, value in data.items() if key not in ordered})
     return ordered
-
-
-def call_examples(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    examples = {}
-    for package in spec["packages"]:
-        scope = package["scopes"][0]
-        root = package["root"]
-        request = scope_request(spec, package, scope)
-        provenance = {"repo": "package root from Package roots and commands",
-                      "scope": "smallest scope chosen in Review workflow step 2",
-                      "install": "fixed to never for reproducible child reviews",
-                      "out": "per-scope report directory recorded in the report",
-                      "architecture": "package architecture setting in Package roots and commands",
-                      "local_detectors": "package detector manifest generated from Local detectors",
-                      "child_skill": "this child skill's directory"}
-        provenance = {key: value for key, value in provenance.items() if key in request}
-        examples[f"{slug(root)}-{slug(scope['name'])}.json"] = {
-            "case": f"scoped review of {scope['name']} in {root}", "request": request, "provenance": provenance}
-    return examples
 
 
 def detector_manifests(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -786,23 +561,29 @@ def detector_manifests(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return manifests
 
 
+# Managed blocks from earlier generator versions: renamed blocks are replaced in place, retired ones removed.
+RENAMED_BLOCKS = {"upstream": "toolkit"}
+
+
 def splice(text: str, blocks: dict[str, str], recorded: dict[str, str], overwrite: set[str]) -> tuple[str, list[str], list[str]]:
     """Replace managed blocks in place; returns text, refused (hand-edited) ids and appended ids."""
     found = {match.group(1): match.group(2) for match in MANAGED_RE.finditer(text)}
+    current = {block: RENAMED_BLOCKS.get(block, block) for block in found}
     refused = [block for block, content in found.items()
-               if block in blocks and content != blocks[block] and recorded.get(block) not in (None, sha(content))
+               if (current[block] not in blocks or content != blocks[current[block]])
+               and recorded.get(block) not in (None, sha(content))
                and block not in overwrite and "all" not in overwrite]
     if refused:
         return text, sorted(refused), []
 
     def replace(match: re.Match[str]) -> str:
-        block = match.group(1)
+        block = current[match.group(1)]
         if block not in blocks:
-            return match.group(0)
+            return ""  # retired block, unedited
         return f"<!-- csm:begin managed={block} -->\n{blocks[block]}<!-- csm:end managed={block} -->"
 
-    text = MANAGED_RE.sub(replace, text)
-    appended = [block for block in BLOCKS if block not in found]
+    text = re.sub(r"\n{3,}", "\n\n", MANAGED_RE.sub(replace, text))
+    appended = [block for block in BLOCKS if block not in current.values()]
     for block in appended:
         text = text.rstrip("\n") + f"\n\n<!-- csm:begin managed={block} -->\n{blocks[block]}<!-- csm:end managed={block} -->\n"
     missing_manual = [block for block in MANUAL if f"<!-- csm:begin manual={block} -->" not in text]
@@ -820,9 +601,18 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
     skill_path, provenance_path = target / "SKILL.md", target / "provenance.json"
     recorded: dict[str, str] = {}
     previous_generated: list[str] = []
+    previous_copies: dict[str, str] = {}
     if provenance_path.is_file():
         previous = json.loads(provenance_path.read_text())
         recorded, previous_generated = previous.get("blocks", {}), previous.get("generated", [])
+        previous_copies = previous.get("copied", {}).get("files", {})
+    copies = {name: source.read_bytes() for name, source in copied_sources().items()}
+    edited_copies = sorted(name for name, digest in previous_copies.items()
+                           if (target / name).is_file() and sha((target / name).read_bytes()) not in (digest, sha(copies.get(name, b"")))
+                           and "copies" not in overwrite and "all" not in overwrite)
+    if edited_copies:
+        return {"status": "error", "errors": [f"copied file {name} was edited in the child; move the change to detectors/ "
+                                              "or pass --overwrite-edited copies" for name in edited_copies]}
     warnings: list[str] = []
     if skill_path.is_file():
         existing = skill_path.read_text()
@@ -841,29 +631,33 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
     skill_text = write_frontmatter(frontmatter_for(spec, version, front)) + "\n" + body.lstrip("\n")
     inputs = inputs_by_block(spec, repo)
     all_inputs = sorted({path for paths in inputs.values() for path in paths})
-    generated = {f"references/calls/code-smell-monitor/{name}": dumps(example) for name, example in call_examples(spec).items()}
-    generated.update({f"detectors/{name}": dumps(manifest) for name, manifest in detector_manifests(spec).items()})
+    generated = {f"detectors/{name}": dumps(manifest) for name, manifest in detector_manifests(spec).items()}
     provenance = {
-        "schema": SCHEMA, "generator": GENERATOR, "upstream_contract": version, "spec": spec,
+        "schema": SCHEMA, "generator": GENERATOR, "spec": spec,
+        "copied": {"from": "code-smell-monitor", "contract": version,
+                   "files": {name: sha(content) for name, content in sorted(copies.items())}},
         "generated": sorted(generated),
         "discovery": discovery_digest(discover(repo)),
         "inputs": {path: {"sha256": digest, "blocks": sorted(block for block, paths in inputs.items() if path in paths)}
                    for path, digest in fingerprints(all_inputs, repo).items()},
         "blocks": {block: sha(content) for block, content in sorted(blocks.items())},
     }
-    files = {"SKILL.md": skill_text, "provenance.json": dumps(provenance), **generated}
+    files: dict[str, str | bytes] = {"SKILL.md": skill_text, "provenance.json": dumps(provenance), **generated, **copies}
     written, unchanged, removed = [], [], []
-    for name in sorted(set(previous_generated) - set(generated)):
+    for name in sorted((set(previous_generated) | set(previous_copies)) - set(generated) - set(copies)):
         if (target / name).is_file():
             (target / name).unlink()
             removed.append(name)
     for name, content in files.items():
         path = target / name
-        if path.is_file() and path.read_text() == content:
+        data = content.encode() if isinstance(content, str) else content
+        if path.is_file() and path.read_bytes() == data:
             unchanged.append(name)
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        path.write_bytes(data)
+        if name.startswith("scripts/"):
+            path.chmod(0o755 if data.startswith(b"#!") else 0o644)
         written.append(name)
     return {"status": "ok", "child": str(target), "written": written, "unchanged": unchanged, "removed": removed,
             "warnings": warnings}
@@ -876,53 +670,17 @@ def load_provenance(child: Path) -> dict[str, Any]:
 
 
 def stale(repo: Path, child: Path) -> dict[str, Any]:
-    if not (child / "provenance.json").is_file():
-        return {"status": "error", "errors": [f"{child}/provenance.json missing; bootstrap the child first"]}
-    provenance = load_provenance(child)
-    affected: set[str] = set()
-    changed = []
-    for path, record in sorted(provenance.get("inputs", {}).items()):
-        current = sha((repo / path).read_bytes()) if (repo / path).is_file() else None
-        if current != record.get("sha256"):
-            changed.append({"path": path, "change": "removed" if current is None else "modified", "blocks": record.get("blocks", [])})
-            affected |= set(record.get("blocks", []))
-    spec = provenance.get("spec", {})
-    missing_scopes = [path for package in spec.get("packages", []) for scope in package.get("scopes", [])
-                      for path in scope.get("paths", []) if not (repo / path).exists()]
-    if missing_scopes:
-        affected.add("packages")
-    before, after = provenance.get("discovery", {}), discovery_digest(discover(repo))
-    structure: dict[str, Any] = {}
-    for key in ("package_roots", "analyzer_configs"):
-        added = sorted(set(after.get(key, [])) - set(before.get(key, [])))
-        removed = sorted(set(before.get(key, [])) - set(after.get(key, [])))
-        if added or removed:
-            structure[key] = {"added": added, "removed": removed}
-    stacks = {root: stack for root, stack in after.get("stacks", {}).items() if before.get("stacks", {}).get(root, stack) != stack}
-    if stacks:
-        structure["stacks"] = stacks
-    if "package_roots" in structure or "stacks" in structure:
-        affected |= {"packages", "coverage"}
-    if "analyzer_configs" in structure:
-        affected |= {"analyzers", "coverage"}
-    current_version = upstream_version()
-    front, body = read_frontmatter((child / "SKILL.md").read_text()) if (child / "SKILL.md").is_file() else ({}, "")
-    meta = front.get("metadata") if isinstance(front.get("metadata"), dict) else {}
-    requirement = next((item.strip().split("@", 1)[1] for item in str(meta.get("requires", "")).split(",")
-                        if item.strip().startswith("code-smell-monitor@")), None)
-    compatible = bool(requirement) and satisfies(current_version, requirement)
-    if current_version != provenance.get("upstream_contract"):
-        affected |= {"upstream", "provenance"}
-    recorded = provenance.get("blocks", {})
-    edited = sorted(match.group(1) for match in MANAGED_RE.finditer(body)
-                    if recorded.get(match.group(1)) not in (None, sha(match.group(2))))
-    status = "incompatible" if not compatible else ("stale" if affected or changed or structure else "fresh")
-    return {
-        "status": status, "affected_blocks": sorted(affected), "changed_inputs": changed,
-        "missing_scope_paths": missing_scopes, "structure_changes": structure, "hand_edited_blocks": edited,
-        "upstream": {"recorded": provenance.get("upstream_contract"), "current": current_version,
-                     "requires": requirement, "compatible": compatible},
-    }
+    """The child's own freshness check, plus whether this code-smell-monitor has newer copies to offer."""
+    result = freshness(repo, child)
+    if result["status"] == "error":
+        return result
+    copied = load_provenance(child).get("copied", {})
+    current = {name: sha(source.read_bytes()) for name, source in copied_sources().items()}
+    differing = sorted(name for name in set(current) | set(copied.get("files", {}))
+                       if current.get(name) != copied.get("files", {}).get(name))
+    result["update_available"] = {"available": bool(differing), "copied_contract": copied.get("contract"),
+                                  "current_contract": upstream_version(), "files": differing}
+    return result
 
 
 def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[str, Any]:
@@ -943,12 +701,16 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
     if not isinstance(description, str) or not description or len(description) > 1024:
         errors.append("description required, at most 1024 characters")
     meta = front.get("metadata") if isinstance(front.get("metadata"), dict) else {}
-    requirement = next((item.strip().split("@", 1)[1] for item in str(meta.get("requires", "")).split(",")
-                        if item.strip().startswith("code-smell-monitor@")), None)
-    if not requirement:
-        errors.append("metadata.requires must declare code-smell-monitor")
-    elif not satisfies(upstream_version(), requirement):
-        errors.append(f"upstream contract {upstream_version()} does not satisfy {requirement}")
+    if "code-smell-monitor@" in str(meta.get("requires", "")):
+        errors.append("metadata.requires must not declare code-smell-monitor; children are self-contained")
+    text = skill.read_text()
+    if "CODE_SMELL_MONITOR_HOME" in text:
+        errors.append("SKILL.md must not resolve another skill's files (CODE_SMELL_MONITOR_HOME)")
+    child_rel = rel(child.resolve(), repo.resolve()) if child.resolve().is_relative_to(repo.resolve()) else None
+    if child_rel:
+        for path in sorted(set(re.findall(re.escape(child_rel) + r"/[\w./-]+", text))):
+            if "<" not in path and not (repo / path.rstrip(".")).exists():
+                errors.append(f"SKILL.md names {path}, which does not exist")
     present = {match.group(1) for match in MANAGED_RE.finditer(body)}
     errors += [f"managed block {block!r} missing" for block in BLOCKS if block not in present]
     manual = {match.group(1) for match in MANUAL_RE.finditer(body)}
@@ -964,32 +726,18 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
         recorded = provenance.get("blocks", {})
         warnings += [f"managed block {match.group(1)!r} differs from its rendered hash (hand edit)"
                      for match in MANAGED_RE.finditer(body) if recorded.get(match.group(1)) not in (None, sha(match.group(2)))]
-    for script in ("code_smell_monitor.py", "child_skill.py"):
-        if not (UPSTREAM / "scripts" / script).is_file():
-            errors.append(f"upstream script {script} missing")
-    contract = json.loads((UPSTREAM / "contract.json").read_text())
-    allowed = set(contract["request"]["properties"])
-    calls = sorted((child / "references/calls/code-smell-monitor").glob("*.json"))
-    if not calls:
-        errors.append("no call example under references/calls/code-smell-monitor/")
-    for path in calls:
-        example = json.loads(path.read_text())
-        request = example.get("request", {})
-        unknown = sorted(set(request) - allowed)
-        if unknown:
-            errors.append(f"{path.name}: request fields {unknown} not in upstream contract")
-        base = repo / request.get("repo", ".")
-        for scope in request.get("scope", []):
-            if not (base / scope).exists():
-                errors.append(f"{path.name}: scope {scope} does not exist under {request.get('repo')}")
-        for key in ("local_detectors", "child_skill"):
-            if key in request and not (repo / request[key]).exists():
-                errors.append(f"{path.name}: {key} {request[key]} does not exist")
+        for name, digest in provenance.get("copied", {}).get("files", {}).items():
+            if not (child / name).is_file():
+                errors.append(f"copied file {name} missing")
+            elif sha((child / name).read_bytes()) != digest:
+                warnings.append(f"copied file {name} differs from its recorded hash (local edit)")
+        if not provenance.get("copied", {}).get("files"):
+            errors.append("provenance.json records no copied toolkit; re-render the child")
     fixtures = []
     manifests = sorted(path for path in (child / "detectors").glob("*.json")
                        if not path.name.endswith(".query-apis.json")) if (child / "detectors").is_dir() else []
     if run_fixtures and manifests:
-        module = bundled("local_detectors")
+        module = bundled("local_detectors", child / "scripts")
         for manifest in manifests:
             try:
                 report = module.check_fixtures(manifest, repo)
@@ -1003,9 +751,9 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
     return result
 
 
-def bundled(name: str) -> Any:
+def bundled(name: str, folder: Path | None = None) -> Any:
     import importlib.util
-    spec = importlib.util.spec_from_file_location(name, UPSTREAM / "scripts" / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, (folder or UPSTREAM / "scripts") / f"{name}.py")
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     spec.loader.exec_module(module)  # type: ignore[union-attr]
     return module
