@@ -139,6 +139,8 @@ def check_fixtures(manifest_path: Path, base: Path) -> dict[str, Any]:
     manifest = load_manifest(manifest_path)
     checks, errors = [], []
     for detector in manifest["detectors"]:
+        if detector.get("shared"):
+            continue  # shared upstream detectors are fixture-tested in the upstream test suite
         fixtures = detector.get("fixtures") or {}
         if not fixtures.get("positive") or not fixtures.get("negative"):
             errors.append(f"{detector['id']}: positive and negative fixtures required")

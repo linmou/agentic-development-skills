@@ -1,0 +1,61 @@
+{
+  "schema": "csm-query-apis/1",
+  "apis": [
+    {
+      "name": "supabase",
+      "entry": {
+        "methods": [
+          "from"
+        ]
+      },
+      "resource_arg": 0,
+      "read": [
+        "select"
+      ],
+      "write": [
+        "insert",
+        "update",
+        "upsert",
+        "delete"
+      ],
+      "bounds": [
+        "limit",
+        "range",
+        "single",
+        "maybeSingle"
+      ]
+    },
+    {
+      "name": "rest",
+      "entry": {
+        "functions": [
+          "apiGet"
+        ]
+      },
+      "resource_arg": 0,
+      "read": [],
+      "bound_args": [
+        "limit",
+        "pageSize"
+      ]
+    },
+    {
+      "name": "gateway",
+      "entry": {
+        "methods": [
+          "request"
+        ]
+      },
+      "resource_arg": 0,
+      "read": [],
+      "read_resources": [
+        "read_review"
+      ],
+      "write_resources": [
+        "process_message"
+      ],
+      "bounded_by_server": true
+    }
+  ],
+  "observations": []
+}
