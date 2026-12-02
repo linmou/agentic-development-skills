@@ -102,6 +102,18 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual([item["root"] for item in draft["packages"]], [".", "web"])
         self.assertTrue(any("tools:go" in gap["area"] for gap in draft["gaps"]))
 
+    def test_discover_embedded_configs_and_unowned_sources(self):
+        write(self.repo / "web/package.json", json.dumps({"eslintConfig": {"extends": ["react-app"]}, "knip": {}}))
+        write(self.repo / "tools/../scripts/seed.ts", "export {};\n")
+        (self.repo / "pyproject.toml").unlink()
+        inventory = child_skill.discover(self.repo)
+        analyzers = {(item["path"], item["analyzer"]) for item in inventory["analyzer_configs"]}
+        self.assertTrue({("web/package.json", "eslint"), ("web/package.json", "knip")} <= analyzers)
+        self.assertEqual(inventory["unowned_sources"]["python"], {"files": 1, "dirs": ["src"]})
+        self.assertEqual(inventory["unowned_sources"]["typescript"], {"files": 1, "dirs": ["scripts"]})
+        gaps = [gap["area"] for gap in child_skill.draft_spec(inventory)["gaps"]]
+        self.assertIn("python outside package roots", gaps)
+
     def test_render_is_valid_discoverable_and_contract_checked(self):
         result = self.render()
         self.assertEqual(result["status"], "ok", result)
@@ -287,6 +299,10 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual(self.render()["status"], "ok")
         detectors = self.child / "detectors"
         self.assertEqual(sorted(path.name for path in detectors.iterdir()), ["web.json", "web.query-apis.json"])
+        self.spec["data_access"]["query_apis"][0]["packages"] = ["."]
+        self.assertEqual(self.render()["removed"], ["detectors/web.json", "detectors/web.query-apis.json"])
+        self.spec["data_access"]["query_apis"][0]["packages"] = ["web"]
+        self.render()
         manifest = json.loads((detectors / "web.json").read_text())["detectors"][0]
         self.assertEqual((manifest["id"], manifest["shared"]), ("data-access", True))
         self.assertIn("{upstream}/data_access.cjs", manifest["command"])

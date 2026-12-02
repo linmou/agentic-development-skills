@@ -1,0 +1,29 @@
+{
+  "schema": "csm-child/1",
+  "repo_name": "mixed-repo",
+  "skills_dir": ".claude/skills",
+  "packages": [
+    {"root": "api", "stacks": ["python"], "install": null, "existing_checks": [], "architecture": false,
+     "scopes": [{"name": "handlers", "paths": ["api/app"], "purpose": "HTTP handlers"}]},
+    {"root": "web", "stacks": ["typescript"], "install": null, "existing_checks": ["npm run lint", "npm run typecheck"], "architecture": false,
+     "scopes": [{"name": "pages", "paths": ["web/src/pages"], "purpose": "page-load entrypoints"},
+                {"name": "services", "paths": ["web/src/services"], "purpose": "data access layer"}]}
+  ],
+  "analyzers": [{"name": "ruff", "config": "api/pyproject.toml", "package": "api", "use": "Python lint rules"},
+                {"name": "tsc", "config": "web/tsconfig.json", "package": "web", "use": "strict type checking"}],
+  "rules": [{"id": "bounded-list-reads", "category": "data_access", "selection": "advisory",
+             "reason": "Accepted decision requires bounded list reads", "evidence": ["docs/decisions/0001-reads-through-service.md:5"]}],
+  "constraints": [{"id": "reads-through-service", "statement": "Pages read only through web/src/services/db.ts with bounded list reads.",
+                   "sources": ["docs/decisions/0001-reads-through-service.md:3-5", "AGENTS.md:3"], "authority": "Accepted decision (status line)",
+                   "applies_to": ["web/src/pages"],
+                   "conflicts": "docs/decisions/0002-direct-dashboard-queries.md is proposed and would allow direct dashboard queries"}],
+  "data_access": {"query_apis": [{"name": "supabase", "call": "supabase.from(table).select()", "bounds": ["limit", "range", "single"],
+                                  "sources": ["web/src/services/db.ts:1"], "packages": ["web"],
+                                  "descriptor": {"entry": {"methods": ["from"]}, "resource_arg": 0, "read": ["select"],
+                                                 "write": ["insert", "update", "upsert", "delete"], "bounds": ["limit", "range", "single"]}}],
+                  "entrypoints": [{"name": "Dashboard", "paths": ["web/src/pages/Dashboard.tsx"], "notes": "dashboard load"}],
+                  "observations": []},
+  "detectors": [],
+  "gaps": [{"area": "stack tools:go", "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage."}],
+  "unknowns": ["No traces or query plans in the repository; data-access findings stay static_risk."]
+}
