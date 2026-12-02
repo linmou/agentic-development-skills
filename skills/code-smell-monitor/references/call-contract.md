@@ -4,7 +4,7 @@
 
 ## Version
 
-`1.0.0`. [`../contract.json`](../contract.json) is the authoritative contract (fields, statuses, `rules`); this file explains it, and on conflict `contract.json` wins; callers declare `code-smell-monitor@^1.0.0`. Add optional fields for compatible changes. Removing a field or status, or changing a status rule, is a new major version.
+`1.1.0`. [`../contract.json`](../contract.json) is the authoritative contract (fields, statuses, `rules`); this file explains it, and on conflict `contract.json` wins; callers declare `code-smell-monitor@^1.0.0` (or `^1.1.0` to send `local_detectors` or `child_skill`). Add optional fields for compatible changes. Removing a field or status, or changing a status rule, is a new major version.
 
 ## Request
 
@@ -22,6 +22,8 @@ Each field maps to one CLI flag of `scripts/code_smell_monitor.py`.
 | `requirements` | `--requirements` | seed | optional; requires `architecture` | Requirement-to-module mapping file. |
 | `architecture_max_degree` | `--architecture-max-degree` | control | optional; tool default | Fan-in/out review threshold; positive. |
 | `fail_on_tool_error` | `--fail-on-tool-error` | control | optional; `false` | Exit non-zero when coverage is incomplete. Does not change `status`. |
+| `local_detectors` | `--local-detectors` | seed | optional | A child skill's `csm-detectors/1` manifest. Each detector runs on the same scope and counts toward its declared coverage categories. |
+| `child_skill` | `--child-skill` | log-only | optional | Path of the child skill whose command this is; echoed as `summary.json` `child_skill`. |
 
 Precedence: `changed_only` replaces `scope`; `architecture_only` implies `architecture`.
 
@@ -44,6 +46,7 @@ python3 <skill_dir>/scripts/code_smell_monitor.py --repo . --scope src/payments
 | `out_dir` | unless `error` before analysis | Printed on stdout; holds `summary.json`, `code_smell_report.md`, `raw/`. |
 | `coverage` | unless `error` before analysis | `summary.json` `coverage`: `complete` and per-category status. |
 | `errors` | always; `[]` when none | stderr lines starting `ERROR` or explaining exit `2`. |
+| `child_skill` | when requested | Echo of `request.child_skill`. |
 
 ### Status rules
 
@@ -51,9 +54,9 @@ Apply in order; the first match wins.
 
 | Status | Rule |
 |---|---|
-| `error` | Exit `2`: invalid request (missing repo or scope, scope outside the repo, no files, bad threshold, `requirements` without `architecture`) or failed requirement interpretation. No result is trustworthy. |
+| `error` | Exit `2`: invalid request (missing repo or scope, scope outside the repo, no files, bad threshold, `requirements` without `architecture`, unreadable or invalid `local_detectors` manifest) or failed requirement interpretation. No result is trustworthy. |
 | `blocking_violations` | `summary.json` `architecture.enforced_violations` > 0. Only explicitly configured `error` rules count; cycles and high fan-in/out are review candidates, not violations. |
-| `incomplete` | `coverage.complete` is `false`, or `architecture.status` is not `covered` when architecture was requested. Findings are real; absence of findings is not evidence of a clean scope. |
+| `incomplete` | `coverage.complete` is `false` (including a local detector that is missing, failed, timed out or partial), or `architecture.status` is not `covered` when architecture was requested. Findings are real; absence of findings is not evidence of a clean scope. |
 | `complete` | Otherwise. Findings may still exist; read the report. |
 
 `fail_on_tool_error` only changes the exit code (to `1` for `incomplete`); use the rules above, not the exit code alone, to tell `incomplete` from `blocking_violations`.
@@ -63,5 +66,8 @@ Apply in order; the first match wins.
 This skill alone writes the report directory (`out`, or `<repo>/.code-smell-monitor/<timestamp>/`). With `install: missing` it may also install monitor tools into the user's Python environment; it never installs the target project's dependencies and never edits source files.
 
 ## Caller obligations
+
+To route a call through a repository's child skill, follow [orchestration.md](orchestration.md).
+
 
 Read `status` before interpreting findings. Treat `incomplete` as partial evidence, never as clean. Compare two runs only when they used the same request (scope, flags, `install`). Do not edit the report directory.

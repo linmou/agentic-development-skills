@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parents[1]
 spec_obj = importlib.util.spec_from_file_location("child_skill", HERE / "scripts" / "child_skill.py")
 child_skill = importlib.util.module_from_spec(spec_obj)
 spec_obj.loader.exec_module(child_skill)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 CHECKER = HERE.parent / "skill-contract" / "scripts" / "check_contracts.py"
 
 
@@ -86,6 +87,11 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual(roots["tools"]["supported"], [])
         self.assertIn("tools:go", inventory["unsupported"])
         self.assertNotIn("node_modules/pkg", roots)
+        write(self.repo / ".agents/skills/other/scripts/tool.go", "package main\n")
+        write(self.repo / ".agents/skills/other/package.json", "{}")
+        again = child_skill.discover(self.repo)
+        self.assertEqual(sorted(item["root"] for item in again["packages"]), [".", "tools", "web"])
+        self.assertEqual(again["skills_dirs"], [{"path": ".agents/skills", "skills": 1}])
         analyzers = {(item["path"], item["analyzer"]) for item in inventory["analyzer_configs"]}
         self.assertIn(("pyproject.toml", "ruff"), analyzers)
         self.assertIn(("web/eslint.config.js", "eslint"), analyzers)
@@ -240,6 +246,37 @@ class ChildSkillTests(unittest.TestCase):
         roots = [item["root"] for item in child_skill.discover(self.repo)["packages"]]
         self.assertNotIn("generated", roots)
         self.assertIn("web", roots)
+
+    def test_local_detectors_render_manifest_and_fixture_checks(self):
+        import test_local_detectors as toy
+        detectors = self.child / "detectors"
+        write(detectors / "detector.py", toy.DETECTOR)
+        write(self.child / "fixtures/positive/a.py", "db.table('t').select('*')\n")
+        write(self.child / "fixtures/negative/a.py", "db.table('t').select('*').limit(5)\n")
+        rel = ".agents/skills/demo-app-code-smell-monitor"
+        self.spec["detectors"] = [dict(toy.detector(), path=f"{rel}/detectors/detector.py", packages=["."],
+                                       fixtures={"positive": [f"{rel}/fixtures/positive"],
+                                                 "negative": [f"{rel}/fixtures/negative"]})]
+        self.assertEqual(self.render()["status"], "ok")
+        manifest = json.loads((detectors / "root.json").read_text())
+        self.assertEqual(manifest["schema"], "csm-detectors/1")
+        self.assertFalse((detectors / "web.json").exists())
+        text = (self.child / "SKILL.md").read_text()
+        self.assertIn(f"--local-detectors {rel}/detectors/root.json", text)
+        example = json.loads((self.child / "references/calls/code-smell-monitor/root-api.json").read_text())
+        self.assertEqual(example["request"]["local_detectors"], f"{rel}/detectors/root.json")
+        validation = child_skill.validate_child(self.repo, self.child, run_fixtures=True)
+        self.assertTrue(validation["valid"], validation)
+        self.assertEqual([check["ok"] for check in validation["fixture_checks"]], [True, True])
+        write(self.child / "fixtures/negative/a.py", "db.table('t').select('*')\n")
+        self.assertFalse(child_skill.validate_child(self.repo, self.child, run_fixtures=True)["valid"])
+        self.assertEqual(child_skill.stale(self.repo, self.child)["status"], "fresh")
+        write(detectors / "detector.py", toy.DETECTOR + "\n# changed\n")
+        self.assertEqual(child_skill.stale(self.repo, self.child)["affected_blocks"], ["detectors"])
+        self.spec["detectors"] = []
+        result = self.render()
+        self.assertEqual(result["removed"], ["detectors/root.json"])
+        self.assertTrue((detectors / "detector.py").is_file())
 
     def test_caret_ranges(self):
         self.assertTrue(child_skill.satisfies("1.2.3", "^1.1.0"))

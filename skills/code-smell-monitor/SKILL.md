@@ -3,7 +3,7 @@ name: code-smell-monitor
 description: Meta-skill that generates and maintains a repository-owned code smell monitoring skill, and runs objective, scoped code quality analysis with shared analyzers. Use to bootstrap, refresh or run a repo-specific monitor, or for scoped tool-based analysis of complexity, duplication, dead or production-unused code, redundant implementations and execution paths, data-access smells, dependency coupling, static safety, security, dependency health or maintainability.
 ---
 
-<!-- Updated 2026-11-30; base commit 10e2b51: meta-skill modes, child skill generation and refresh (issue #28). -->
+<!-- Updated 2026-11-30; base commit 10e2b51: meta-skill modes, child skill generation and refresh, local detectors (issue #28). -->
 
 # Code Smell Monitor
 
@@ -28,7 +28,7 @@ Pick the mode before any other step. Check for a child with `python3 <this-skill
 
 ### Direct contract call
 
-Follow [call-contract.md](references/call-contract.md) and [review-workflow.md](references/review-workflow.md). The status rules in `contract.json` decide the result. `incomplete` is never clean.
+Follow [call-contract.md](references/call-contract.md) and [review-workflow.md](references/review-workflow.md). The status rules in `contract.json` decide the result. `incomplete` is never clean. A caller that wants to use the repository's child skill follows [orchestration.md](references/orchestration.md).
 
 ### Review
 
@@ -55,7 +55,8 @@ Run [review-workflow.md](references/review-workflow.md) directly on the smallest
 | Script | Role |
 |---|---|
 | `scripts/code_smell_monitor.py` | Versioned runner: lint, complexity, duplication, dead code, security, architecture and behavioral redundancy, with explicit coverage. |
-| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run` for read-only), `spec`, `stale`, `validate`. |
+| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run` for read-only), `spec`, `stale`, `validate` (`--run-fixtures`). |
+| `scripts/local_detectors.py` | Runs a child's project-local detectors (`--local-detectors`) with shared coverage semantics, and checks them against positive and negative fixtures. |
 | `scripts/focused_redundancy.py`, `compact_redundancy.py` | Bounded evidence pages for redundancy reviews. |
 | `scripts/behavioral_redundancy.cjs`, `source_inventory.cjs` | TypeScript compiler-API execution and source-navigation adapters. |
 | `scripts/architecture_graph.py`, `python_architecture.py`, `requirement_interpretation.py` | Architecture graph adapters and the legacy requirements adapter. |

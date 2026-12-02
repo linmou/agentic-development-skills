@@ -1,7 +1,7 @@
 {
   "contract_format": "skill-contract/1",
   "skill": "code-smell-monitor",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "capability": "Run scoped, tool-based code smell monitoring and report findings with explicit coverage.",
   "request": {
     "type": "object",
@@ -51,6 +51,16 @@
       },
       "fail_on_tool_error": {
         "type": "boolean"
+      },
+      "local_detectors": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Child skill local detector manifest (csm-detectors/1); each detector counts toward its declared coverage categories."
+      },
+      "child_skill": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Log-only: path of the child skill whose command this run is; echoed in summary.json."
       }
     }
   },
@@ -84,6 +94,10 @@
         "items": {
           "type": "string"
         }
+      },
+      "child_skill": {
+        "type": "string",
+        "description": "Echo of request.child_skill when given."
       }
     }
   },
@@ -98,6 +112,7 @@
     "changed_only replaces scope; architecture_only implies architecture; requirements requires architecture.",
     "Status is the first match in order: error (exit 2, invalid request or failed requirement interpretation; no result is trustworthy), blocking_violations (architecture.enforced_violations > 0), incomplete (coverage.complete is false, or architecture requested and not covered), complete otherwise.",
     "Only explicitly configured error rules count as enforced violations; cycles and high fan-in/out are review candidates.",
+    "A local detector that is missing, fails, times out or reports partial makes its categories partial and the status incomplete; an unreadable or invalid local_detectors manifest is error.",
     "fail_on_tool_error only changes exit_code; derive status from the rules, never from the exit code alone.",
     "incomplete is partial evidence: absence of findings is not evidence of a clean scope; complete may still have findings.",
     "out_dir and coverage are absent only on error before analysis.",
@@ -119,6 +134,10 @@
     {
       "version": "1.0.1",
       "note": "Fold prose call-contract rules into rules; drop prose_contract. No behavior change."
+    },
+    {
+      "version": "1.1.0",
+      "note": "Add optional local_detectors (child skill project-local detectors with shared coverage semantics) and log-only child_skill. Status rules unchanged."
     }
   ]
 }

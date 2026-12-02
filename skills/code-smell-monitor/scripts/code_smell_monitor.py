@@ -74,6 +74,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--workspace-root", type=Path, help="Root for optional requirement document citations; defaults to --repo and must contain it.")
     parser.add_argument("--architecture-max-degree", type=int, default=12, help="Fan-in/out review threshold.")
     parser.add_argument("--fail-on-tool-error", action="store_true", help="Exit non-zero when any tool cannot run cleanly.")
+    parser.add_argument("--local-detectors", type=Path, help="Child skill local detector manifest (csm-detectors/1).")
+    parser.add_argument("--child-skill", default="", help="Log-only: the child skill whose command this run is.")
     return parser.parse_args()
 
 
@@ -546,7 +548,7 @@ def detector_status(item: dict[str, Any], raw: Path) -> str:
 def coverage_status(results: list[dict[str, Any]]) -> dict[str, Any]:
     categories: dict[str, list[str]] = {}
     for result in results:
-        for cat in CATEGORIES.get(result["name"], ()):
+        for cat in result.get("categories") or CATEGORIES.get(result["name"], ()):
             categories.setdefault(cat, []).append(result["status"])
     out = {}
     for cat, statuses in categories.items():
@@ -614,6 +616,19 @@ def write_report(out_dir: Path, summary: dict[str, Any], results: list[dict[str,
             lines.append(f"  - details: {json.dumps(finding, ensure_ascii=False)}")
         if behavioral.get("omissions"):
             lines.append(f"- omissions: {json.dumps(behavioral['omissions'], ensure_ascii=False)}")
+    local = [item for item in results if item.get("local")]
+    if local:
+        lines.append("")
+        lines.append("## Local detector candidates (advisory)")
+        for item in local:
+            result = item.get("result") or {}
+            lines.append(f"- `{item['name']}` status `{item['status']}`; categories `{', '.join(item['categories'])}`")
+            for finding in result.get("findings") or []:
+                if isinstance(finding, dict):
+                    lines.append(f"  - `{finding.get('type', 'unknown')}` `{finding.get('file', '?')}:{finding.get('line', '?')}` "
+                                 f"label `{finding.get('evidence_label', 'static_risk')}`: {finding.get('message', '')}")
+            if result.get("omissions"):
+                lines.append(f"  - omissions: {json.dumps(result['omissions'], ensure_ascii=False)}")
     lines.append("")
     (out_dir / "code_smell_report.md").write_text("\n".join(lines), encoding="utf-8")
 
@@ -775,6 +790,13 @@ def main() -> int:
     if not files:
         print("no files found for scope", file=sys.stderr)
         return 2
+    local_detectors = bundled_module("local_detectors") if args.local_detectors else None
+    if local_detectors is not None:
+        try:
+            local_detectors.load_manifest(args.local_detectors)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
 
     stack = detect_stack(repo, files)
     timestamp = time.strftime("%Y%m%d-%H%M%S")
@@ -797,6 +819,8 @@ def main() -> int:
         results.extend(run_js_checks(repo, js_paths, raw_dir, stack["typescript"], args.install))
     if not args.architecture_only and (stack["javascript"] or stack["python"]):
         results.append(run_secret_check(repo, raw_dir))
+    if local_detectors is not None and not args.architecture_only:
+        results.extend(local_detectors.run(args.local_detectors.resolve(), repo, scope_args, raw_dir))
     architecture = None
     interpretation = None
     if args.architecture:
@@ -813,7 +837,7 @@ def main() -> int:
     package_detectors = {"knip_dead_code", "knip_production", "depcheck", "package_audit",
                          "package_typecheck", "tsc_no_emit", "package_lint"}
     for item in results:
-        item["status"] = detector_status(item, raw_dir)
+        item["status"] = item["status"] if item.get("local") else detector_status(item, raw_dir)
         item["analysis_scope"] = (
             "repository" if item["name"] == "gitleaks" else
             "package" if item["name"] in package_detectors else "requested"
@@ -833,13 +857,20 @@ def main() -> int:
         "behavioral_redundancy": load_json(raw_dir / "behavioral_redundancy.json"),
         "architecture": architecture,
         "requirement_interpretation": interpretation,
+        "local_detectors": [
+            {"name": item["name"], "status": item["status"], "categories": item["categories"],
+             "findings": len((item.get("result") or {}).get("findings") or []),
+             "raw": f"raw/{item['name'].replace(':', '_')}.json"}
+            for item in results if item.get("local")
+        ] if local_detectors is not None else None,
+        "child_skill": args.child_skill or None,
         "repo": str(repo),
         "scope": scope_args,
         "out_dir": str(out_dir),
         "stack": stack,
         "install_mode": args.install,
         "headlines": headlines,
-        "results": [{key: value for key, value in item.items() if key not in {"stdout", "stderr"}} for item in results],
+        "results": [{key: value for key, value in item.items() if key not in {"stdout", "stderr", "result"}} for item in results],
         "install_results": [{key: value for key, value in item.items() if key not in {"stdout", "stderr"}} for item in install_results],
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
