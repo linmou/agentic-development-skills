@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import importlib.util
+import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +34,7 @@ PYTHON_PIP_PACKAGES = {
     "vulture": "vulture",
     "bandit": "bandit",
     "mypy": "mypy",
+    "lizard": "lizard",
 }
 
 NODE_NPX_PACKAGES = {
@@ -45,6 +49,35 @@ NODE_NPX_PACKAGES = {
 
 PY_EXTENSIONS = {".py"}
 JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+OTHER_STACK_EXTENSIONS = {
+    ".go": "go", ".rs": "rust", ".java": "java", ".kt": "kotlin",
+    ".rb": "ruby", ".php": "php", ".cs": "csharp", ".swift": "swift",
+    ".dart": "dart", ".ex": "elixir", ".exs": "elixir", ".erl": "erlang",
+    ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".m": "objective-c", ".mm": "objective-c", ".scala": "scala", ".sc": "scala",
+    ".clj": "clojure", ".cljs": "clojure", ".hs": "haskell", ".lua": "lua",
+    ".r": "r", ".R": "r", ".jl": "julia", ".pl": "perl", ".pm": "perl",
+    ".fs": "fsharp", ".fsx": "fsharp", ".vb": "vbnet", ".zig": "zig",
+    ".nim": "nim", ".cr": "crystal", ".groovy": "groovy", ".ml": "ocaml", ".sol": "solidity",
+}
+OTHER_STACK_MANIFESTS = {
+    "go.mod": "go", "Cargo.toml": "rust", "pom.xml": "java", "build.gradle": "java",
+    "build.gradle.kts": "kotlin", "Gemfile": "ruby", "composer.json": "php",
+    "pubspec.yaml": "dart", "mix.exs": "elixir", "rebar.config": "erlang",
+    "CMakeLists.txt": "cpp", "meson.build": "c", "build.sbt": "scala",
+    "Package.swift": "swift", "stack.yaml": "haskell", "project.clj": "clojure",
+    "deps.edn": "clojure", "dune-project": "ocaml", "build.zig": "zig", "Project.toml": "julia",
+}
+OTHER_MANIFEST_PATTERNS = [
+    (re.compile(r".+\.csproj$"), "csharp"),
+    (re.compile(r".+\.fsproj$"), "fsharp"),
+    (re.compile(r".+\.vbproj$"), "vbnet"),
+    (re.compile(r".+\.cabal$"), "haskell"),
+    (re.compile(r".+\.gemspec$"), "ruby"),
+]
+LIZARD_CCN_THRESHOLD = 15
+LIZARD_LENGTH_THRESHOLD = 100
+LIZARD_PARAMS_THRESHOLD = 6
 IGNORED_DIRS = {
     ".git",
     ".hg",
@@ -178,11 +211,25 @@ def git_changed_files(repo: Path) -> list[Path]:
 def detect_stack(repo: Path, files: list[Path]) -> dict[str, bool]:
     names = {path.name for path in repo.iterdir()} if repo.exists() else set()
     suffixes = {path.suffix for path in files}
-    return {
+    detected: dict[str, bool] = {
         "python": bool(PY_EXTENSIONS & suffixes) or bool({"pyproject.toml", "setup.py", "requirements.txt"} & names),
         "javascript": bool(JS_EXTENSIONS & suffixes) or "package.json" in names,
         "typescript": bool({".ts", ".tsx", ".mts", ".cts"} & suffixes) or "tsconfig.json" in names,
     }
+    other: set[str] = set()
+    for suffix in suffixes:
+        if suffix in OTHER_STACK_EXTENSIONS:
+            other.add(OTHER_STACK_EXTENSIONS[suffix])
+    for name in names:
+        if name in OTHER_STACK_MANIFESTS:
+            other.add(OTHER_STACK_MANIFESTS[name])
+        else:
+            for pattern, kind in OTHER_MANIFEST_PATTERNS:
+                if pattern.match(name):
+                    other.add(kind)
+    for kind in sorted(other):
+        detected[kind] = True
+    return detected
 
 
 def package_json(repo: Path) -> dict[str, Any]:
@@ -366,6 +413,65 @@ def run_js_checks(repo: Path, paths: list[str], raw_dir: Path, has_typescript: b
     return results
 
 
+def parse_lizard_csv(stdout: str) -> dict[str, Any]:
+    """Parse `lizard --csv` rows into structured function metrics and threshold warnings."""
+    functions: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    for row in csv.reader(io.StringIO(stdout)):
+        if len(row) < 11:
+            continue
+        try:
+            nloc, ccn, tokens, params, length = (int(row[i]) for i in range(5))
+            start_line, end_line = int(row[9]), int(row[10])
+        except ValueError:
+            continue
+        entry = {
+            "file": row[6], "name": row[7], "long_name": row[8],
+            "nloc": nloc, "complexity": ccn, "tokens": tokens, "params": params, "length": length,
+            "start_line": start_line, "end_line": end_line,
+        }
+        functions.append(entry)
+        if ccn > LIZARD_CCN_THRESHOLD or length > LIZARD_LENGTH_THRESHOLD or params > LIZARD_PARAMS_THRESHOLD:
+            warnings.append(entry)
+    functions.sort(key=lambda item: (item["complexity"], item["length"]), reverse=True)
+    return {"functions": functions, "warnings": warnings}
+
+
+def run_universal_baseline_checks(
+    repo: Path, paths: list[str], raw_dir: Path, install_mode: str, include_jscpd: bool = True
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Run lightweight language-agnostic complexity (`lizard`) and duplication (`jscpd`) checks."""
+    install_results: list[dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
+    if not paths:
+        return install_results, results
+    if install_mode == "missing":
+        install_results.extend(install_python_tools(repo, ["lizard"]))
+    lizard_cmd = ["lizard", "--csv", *paths]
+    if not executable_exists("lizard"):
+        lizard_res = {"cmd": lizard_cmd, "exit_code": 127, "stdout": "", "stderr": "lizard not found",
+                      "duration_seconds": 0, "timed_out": False}
+    else:
+        lizard_res = run_command(lizard_cmd, repo, timeout=600)
+    write_raw(raw_dir, "lizard", lizard_res)
+    if lizard_res["exit_code"] in (0, 1):
+        parsed = parse_lizard_csv(lizard_res["stdout"])
+        (raw_dir / "lizard.json").write_text(json.dumps(parsed, indent=2), encoding="utf-8")
+    results.append({"name": "lizard", **lizard_res})
+
+    if include_jscpd:
+        jscpd_cmd = node_runner(repo, "jscpd", jscpd_args(paths, raw_dir), install_mode)
+        if jscpd_cmd is None:
+            jscpd_res = {"cmd": ["jscpd"], "exit_code": 127, "stdout": "", "stderr": "jscpd not found",
+                         "duration_seconds": 0, "timed_out": False}
+        else:
+            jscpd_res = run_command(jscpd_cmd, repo, timeout=600)
+        write_raw(raw_dir, "jscpd", jscpd_res)
+        maybe_json_file(raw_dir, "jscpd", jscpd_res)
+        results.append({"name": "jscpd", **jscpd_res})
+    return install_results, results
+
+
 def extract_headlines(raw_dir: Path) -> dict[str, Any]:
     headlines: dict[str, Any] = {}
 
@@ -384,6 +490,19 @@ def extract_headlines(raw_dir: Path) -> dict[str, Any]:
                         blocks.append({"file": file_name, "name": item.get("name"), "complexity": item.get("complexity"), "rank": item.get("rank")})
         blocks.sort(key=lambda item: item.get("complexity") or 0, reverse=True)
         headlines["highest_complexity"] = blocks[:10]
+
+    lizard = load_json(raw_dir / "lizard.json")
+    if isinstance(lizard, dict):
+        funcs = lizard.get("functions", [])
+        warns = lizard.get("warnings", [])
+        if isinstance(funcs, list):
+            headlines["lizard_highest_complexity"] = funcs[:10]
+        if isinstance(warns, list):
+            headlines["lizard_warnings"] = len(warns)
+
+    jscpd_report = load_json(raw_dir / "jscpd_report" / "jscpd-report.json")
+    if isinstance(jscpd_report, dict) and isinstance(jscpd_report.get("duplicates"), list):
+        headlines["jscpd_clones"] = len(jscpd_report["duplicates"])
 
     bandit = load_json(raw_dir / "bandit.json")
     if isinstance(bandit, dict):
@@ -499,18 +618,18 @@ def top_counts(values: Any) -> list[dict[str, Any]]:
 
 
 FINDINGS_CODES = {
-    "ruff": {1}, "vulture": {3}, "bandit": {1}, "mypy": {1},
-    "package_lint": {1}, "eslint": {1}, "knip_dead_code": {1}, "knip_production": {1},
+    "ruff": {1}, "vulture": {3}, "bandit": {1}, "mypy": {1}, "lizard": {1},
+    "package_lint": {1}, "eslint": {1}, "jscpd": {1}, "knip_dead_code": {1}, "knip_production": {1},
     "depcheck": {1}, "package_audit": {1}, "package_typecheck": {1},
     "tsc_no_emit": {1}, "gitleaks": {1},
 }
 JSON_RESULTS = {
-    "ruff", "radon_cc", "radon_mi", "bandit", "eslint",
+    "ruff", "radon_cc", "radon_mi", "bandit", "lizard", "eslint",
     "madge_circular", "depcheck", "knip_dead_code", "knip_production", "behavioral_redundancy",
 }
 CATEGORIES = {
     "ruff": ("complexity", "dead_code", "static_safety"),
-    "radon_cc": ("complexity",), "radon_mi": ("complexity",),
+    "radon_cc": ("complexity",), "radon_mi": ("complexity",), "lizard": ("complexity",),
     "vulture": ("dead_code",), "bandit": ("security",), "mypy": ("static_safety",),
     "package_lint": ("static_safety",),
     "eslint": ("complexity", "dead_code", "static_safety"),
@@ -533,6 +652,16 @@ def detector_status(item: dict[str, Any], raw: Path) -> str:
         return "failed"
     if name in JSON_RESULTS and load_json(raw / (name + ".json")) is None:
         return "failed"
+    if name == "lizard":
+        lizard_data = load_json(raw / "lizard.json")
+        if not isinstance(lizard_data, dict) or not isinstance(lizard_data.get("warnings"), list):
+            return "failed"
+        return "findings" if (code or lizard_data["warnings"]) else "clean"
+    if name == "jscpd":
+        jscpd_data = load_json(raw / "jscpd_report" / "jscpd-report.json")
+        if isinstance(jscpd_data, dict) and isinstance(jscpd_data.get("duplicates"), list):
+            return "findings" if (code or jscpd_data["duplicates"]) else "clean"
+        return "findings" if code else "clean"
     if name == "behavioral_redundancy":
         result = load_json(raw / "behavioral_redundancy.json")
         if not isinstance(result, dict) or result.get("status") == "failed":
@@ -724,6 +853,18 @@ def analyze_architecture(repo: Path, raw: Path, stack: dict[str, bool],
             python['error'] = str(exc)
         (raw / 'architecture_python_summary.json').write_text(json.dumps(python, indent=2), encoding='utf-8')
         adapters.append(python)
+    for extra in sorted(k for k, v in stack.items() if v and k not in ('python', 'javascript', 'typescript')):
+        adapters.append({
+            'detector': f'{extra}-architecture',
+            'analysis_scope': 'repository',
+            'status': 'unavailable',
+            'findings': [],
+            'graph': None,
+            'enforced_violations': 0,
+            'limitations': [
+                f'No bundled architecture graph adapter for {extra}; configure a SARIF or local architecture detector in --local-detectors.'
+            ],
+        })
     statuses = [a['status'] for a in adapters]
     status = ('covered' if statuses and all(s == 'covered' for s in statuses) else
               'partial' if any(s in ('covered', 'partial') for s in statuses) else
@@ -809,6 +950,10 @@ def main() -> int:
     scope_args = relative_args(repo, scoped_paths)
     py_paths = relative_args(repo, [path for path in scoped_paths if path.is_dir() or path.suffix in PY_EXTENSIONS])
     js_paths = relative_args(repo, [path for path in scoped_paths if path.is_dir() or path.suffix in JS_EXTENSIONS])
+    other_paths = relative_args(repo, [path for path in scoped_paths
+                                       if path.is_dir() or path.suffix in OTHER_STACK_EXTENSIONS])
+    has_other_stack = any(enabled for name, enabled in stack.items()
+                          if name not in ("python", "javascript", "typescript"))
 
     install_results: list[dict[str, Any]] = []
     results: list[dict[str, Any]] = []
@@ -819,7 +964,13 @@ def main() -> int:
         results.extend(py_results)
     if not args.architecture_only and stack["javascript"]:
         results.extend(run_js_checks(repo, js_paths, raw_dir, stack["typescript"], args.install))
-    if not args.architecture_only and (stack["javascript"] or stack["python"]):
+    if not args.architecture_only and has_other_stack and other_paths:
+        uni_install, uni_results = run_universal_baseline_checks(
+            repo, other_paths, raw_dir, args.install, include_jscpd=not stack["javascript"]
+        )
+        install_results.extend(uni_install)
+        results.extend(uni_results)
+    if not args.architecture_only and any(stack.values()):
         results.append(run_secret_check(repo, raw_dir))
     if local_detectors is not None and not args.architecture_only:
         results.extend(local_detectors.run(args.local_detectors.resolve(), repo, scope_args, raw_dir))

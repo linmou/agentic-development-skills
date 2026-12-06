@@ -41,6 +41,7 @@ The runner writes under `--out` (relative to the working directory) or `<repo>/.
 
 ## Tool policy
 
+- Universal baseline (non-JS/non-Python stacks): `lizard` (complexity), `jscpd` (duplication), `gitleaks` (secrets), plus native stack linters (`golangci-lint`, `cargo clippy`, `clang-tidy`, `pmd`, …) and declarative `ast-grep` / `opengrep` rules plugged into `--local-detectors` with `"format": "sarif"`.
 - Python: `ruff`, `radon`, `vulture`, `bandit`, `mypy`.
 - JS/TS: project `lint`/`typecheck` scripts, `eslint`, `tsc --noEmit`, `jscpd`, `knip` (normal and `--production`), `madge`, `depcheck`, package-manager audit. Treat dead-code findings as suspected when routing, dynamic imports, registries, external consumers, plugin hooks or framework conventions hide callers; keep tests intact.
 - Hard-coded secrets: Gitleaks or an equivalent scanner. A regex search or another tool's clean result is not evidence that secrets are absent. Gitleaks exit `1` means findings to inspect; exit `127` means unavailable coverage.
