@@ -26,6 +26,10 @@ class CatalogTests(unittest.TestCase):
             self.assertTrue(tool["install"]["version"][0].isdigit() or tool["install"]["version"].startswith("v"), tool["id"])
             self.assertTrue(tool["misses"], tool["id"])
 
+    def test_deno_check_never_rewrites_the_repository_lockfile(self):
+        tool = next(item for item in frameworks.load_catalog()["tools"] if item["id"] == "deno-check")
+        self.assertIn("--no-lock", tool["run"])  # without it, deno check rewrote PhishingTrainingProgram's deno.lock
+
     def test_managed_static_tools_need_run_output_and_both_fixture_kinds(self):
         catalog = frameworks.load_catalog()
         bad = [{"id": "x", "areas": ["complexity"], "mode": "static", "maturity": "stable", "applies_to": {"languages_any": ["go"]},

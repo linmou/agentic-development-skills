@@ -105,5 +105,31 @@ class MonitorRuntimeTests(unittest.TestCase):
             names = {item["name"] for item in json.loads((out_dir / "summary.json").read_text())["results"]}
             self.assertFalse(names & {"eslint", "jscpd", "knip_dead_code", "depcheck"}, names)
 
+    def test_child_runner_finds_tools_in_its_own_tools_folder_without_local_detectors(self):
+        """A scope command without --local-detectors must still see tools the child installed (e.g. gitleaks)."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            child = root / "child"
+            (child / "scripts").mkdir(parents=True)
+            for script in SCRIPT.parent.glob("*.py"):
+                (child / "scripts" / script.name).write_text(script.read_text())
+            gitleaks = child / ".tools/go/bin/gitleaks"
+            gitleaks.parent.mkdir(parents=True)
+            gitleaks.write_text("#!/bin/sh\nexit 0\n")
+            gitleaks.chmod(0o755)
+            repo = root / "svc"
+            (repo / "internal").mkdir(parents=True)
+            (repo / "go.mod").write_text("module example.com/svc\n")
+            (repo / "internal/handler.go").write_text("package internal\n")
+            out_dir = root / "report"
+            env = dict(os.environ, PATH="/usr/bin:/bin", PYTHONDONTWRITEBYTECODE="1")
+            done = subprocess.run([sys.executable, str(child / "scripts/code_smell_monitor.py"), "--repo", str(repo),
+                                   "--scope", "internal", "--install", "never", "--out", str(out_dir)],
+                                  capture_output=True, text=True, env=env)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            results = {item["name"]: item["status"] for item in json.loads((out_dir / "summary.json").read_text())["results"]}
+            self.assertEqual(results.get("gitleaks"), "clean", results)
+
+
 if __name__ == "__main__":
     unittest.main()

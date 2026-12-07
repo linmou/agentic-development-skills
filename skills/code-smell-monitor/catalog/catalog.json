@@ -204,7 +204,7 @@
       "applies_to": {"frameworks_any": ["supabase-edge-functions"]},
       "mode": "static", "maturity": "stable",
       "install": {"method": "npm", "package": "deno", "version": "2.9.6", "bin": "deno"},
-      "run": ["{bin}", "check", "{scope_paths}"],
+      "run": ["{bin}", "check", "--no-lock", "{scope_paths}"],
       "output": "deno_check_text",
       "timeout": 600,
       "misses": "Remote imports must be downloadable; unresolved modules make the result partial.",

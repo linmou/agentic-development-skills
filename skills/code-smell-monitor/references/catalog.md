@@ -21,6 +21,8 @@ Intent: pick review tools for a child skill from what its repository actually co
 
 `starter` tools ship as small rule sets the agent is expected to extend for the repository. `experimental` and `starter` tools are advisory: their findings never block.
 
+A run template must not write into the repository: pass the tool's flags that skip lockfiles and caches (for example `deno check --no-lock`), and send reports to `{work}` or `{out}`.
+
 Adding a catalog tool needs positive and negative fixtures under `catalog/fixtures/<id>/`. Then run `python3 scripts/toolchain.py install --catalog --tools-dir <scratch>`: it installs every managed tool and runs each tool's fixtures. `CSM_LIVE_CATALOG=1 python3 -m unittest tests/test_catalog_tools.py` runs the same check.
 
 ## Parts and selection

@@ -875,12 +875,15 @@ def main() -> int:
     js_paths = relative_args(repo, [path for path in scoped_paths if path.is_dir() or path.suffix in JS_EXTENSIONS])
     has_py_files = any(path.suffix in PY_EXTENSIONS for path in files)
     has_js_files = any(path.suffix in JS_EXTENSIONS for path in files)
+    # Catalog tools a child installed (toolchain.py) are also visible to the built-in suites, e.g. gitleaks. A child runs
+    # its own copy of this script, so its .tools/ sits next to scripts/; a manifest passed in names its child too.
+    tools_dirs = [Path(__file__).resolve().parent.parent / ".tools"]
     if args.local_detectors:
-        # Catalog tools a child installed (toolchain.py) are also visible to the built-in suites, e.g. gitleaks.
-        tools_dir = args.local_detectors.resolve().parent.parent / ".tools"
-        extra = [str(tools_dir / sub) for sub in ("npm/node_modules/.bin", "py/bin", "go/bin") if (tools_dir / sub).is_dir()]
-        if extra:
-            os.environ["PATH"] = os.pathsep.join([*extra, os.environ.get("PATH", "")])
+        tools_dirs.insert(0, args.local_detectors.resolve().parent.parent / ".tools")
+    extra = list(dict.fromkeys(str(folder / sub) for folder in tools_dirs
+                               for sub in ("npm/node_modules/.bin", "py/bin", "go/bin") if (folder / sub).is_dir()))
+    if extra:
+        os.environ["PATH"] = os.pathsep.join([*extra, os.environ.get("PATH", "")])
 
     install_results: list[dict[str, Any]] = []
     results: list[dict[str, Any]] = []
