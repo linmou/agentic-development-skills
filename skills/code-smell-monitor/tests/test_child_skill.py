@@ -794,6 +794,23 @@ class ChildSkillTests(unittest.TestCase):
                                         "edits": ["pyproject.toml"]}]
         self.assertEqual(child_skill.validate_spec(self.spec, self.repo, inventory), [])
 
+    def test_a_cell_gap_can_be_marked_not_applicable(self):
+        inventory = child_skill.discover(self.repo)
+        gap = next(item for item in self.spec["gaps"] if item.get("part"))
+        gap["not_applicable"] = True
+        self.assertEqual(child_skill.validate_spec(self.spec, self.repo, inventory), [])
+        row = next(item for item in child_skill.coverage_matrix(self.spec, inventory)
+                   if (item["package"], item["part"], item["area"]) == (gap["package"], gap["part"], gap["area"]))
+        self.assertTrue(row["not_applicable"])
+        self.assertEqual(self.render()["status"], "ok")
+        text = (self.child / "SKILL.md").read_text()
+        self.assertIn("not applicable", text)
+        self.assertIn(f"| {gap['package']} | {gap['part']} | {gap['area']} |", text)
+        self.spec["gaps"].append({"area": "coupling", "reason": "x", "not_applicable": True})
+        self.assertIn("name the package and part", "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory)))
+        self.spec["gaps"][-1] = {"area": "coupling", "reason": "x", "not_applicable": "yes"}
+        self.assertIn("true or false", "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory)))
+
     def test_a_block_added_by_a_newer_generator_is_inserted_in_document_order(self):
         self.assertEqual(self.render()["status"], "ok")
         skill = self.child / "SKILL.md"

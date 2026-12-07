@@ -211,6 +211,17 @@
       "fixtures": {"positive": ["fixtures/deno-check/positive"], "negative": ["fixtures/deno-check/negative"]}
     },
     {
+      "id": "deno-cycles", "title": "Import cycles from the deno info module graph", "areas": ["coupling"],
+      "applies_to": {"frameworks_any": ["supabase-edge-functions"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "npm", "package": "deno", "version": "2.9.6", "bin": "deno"},
+      "run": ["{bin}", "info", "--json", "--no-lock", "{file}"],
+      "output": "deno_info_json",
+      "timeout": 300,
+      "misses": "Only import cycles among local modules; dynamic import() with computed specifiers and over-connected (but acyclic) modules are not reported. Remote imports must be downloadable.",
+      "fixtures": {"positive": ["fixtures/deno-cycles/positive"], "negative": ["fixtures/deno-cycles/negative"]}
+    },
+    {
       "id": "squawk", "title": "Squawk PostgreSQL migration linter", "areas": ["static_safety"],
       "applies_to": {"languages_any": ["sql"], "frameworks_any": ["postgres-sql"]},
       "mode": "static", "maturity": "stable",

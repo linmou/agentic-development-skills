@@ -31,6 +31,7 @@ Intent: Map smell requirements to common deterministic tools so the monitor stay
 
 ## Coupling and Dependencies
 
+- Deno code (Supabase edge functions): catalog `deno-cycles` reads the `deno info` module graph for import cycles, because madge cannot resolve URL or `npm:` imports.
 - JavaScript/TypeScript: `madge` for circular dependencies and dependency graph evidence.
 - Python: prefer import-linter or pydeps only when already present in the project; the bundled script avoids forcing a project-specific architecture model.
 

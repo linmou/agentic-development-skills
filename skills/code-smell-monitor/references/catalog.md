@@ -17,7 +17,7 @@ Intent: pick review tools for a child skill from what its repository actually co
 - `npm`, `pip` or `go`: a pinned `package` and `version`, installed into the child's `.tools/`.
 - `system`: a binary that must already be on PATH.
 
-`output` names how results are read: `csm`, `sarif`, or an adapter (`lizard_csv`, `jscpd_json`, `deno_lint_json`, `deno_check_text`, `squawk_json`). `run` placeholders: `{bin}`, `{rules}`, `{work}`, `{scope_paths}`, `{scope_file}`, `{repo}`, `{out}`.
+`output` names how results are read: `csm`, `sarif`, or an adapter (`lizard_csv`, `jscpd_json`, `deno_lint_json`, `deno_check_text`, `squawk_json`). `run` placeholders: `{bin}`, `{rules}`, `{work}`, `{scope_paths}`, `{scope_file}`, `{repo}`, `{out}`, and `{file}`. A command with `{file}` runs once per scope file, for tools that take a single entry module such as `deno info`; a failed file becomes an omission, so the result is partial.
 
 `starter` tools ship as small rule sets the agent is expected to extend for the repository. `experimental` and `starter` tools are advisory: their findings never block.
 
@@ -36,7 +36,7 @@ Adding a catalog tool needs positive and negative fixtures under `catalog/fixtur
 Every package × part × area cell must have one of:
 - a `toolchain` entry whose tool applies to that part;
 - a spec detector in that area;
-- a `gaps` entry `{area, package, part, reason}`.
+- a `gaps` entry `{area, package, part, reason}`. Add `"not_applicable": true` when the area has nothing to review in that part of this repository (for example, data access in a harness with no database client). It renders as *not applicable*, not as a gap. A tool that could apply but is missing stays a plain gap.
 
 `validate_spec` rejects any uncovered cell and names the candidates to choose from. Areas a part framework declares out of scope (for example `dead_code` for SQL) are not cells.
 

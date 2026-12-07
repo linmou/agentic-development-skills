@@ -257,7 +257,8 @@ def coverage_matrix(spec: dict[str, Any], inventory: dict[str, Any]) -> list[dic
                 gap = next((gap for gap in spec.get("gaps", []) if gap.get("area") == area
                             and gap.get("package") in (None, root) and gap.get("part") in (None, part["id"])), None)
                 rows.append({"package": root, "part": part["id"], "area": area, "tools": covering,
-                             "gap": gap.get("reason") if gap and not covering else None})
+                             "gap": gap.get("reason") if gap and not covering else None,
+                             "not_applicable": bool(gap and not covering and gap.get("not_applicable"))})
     return rows
 
 
@@ -556,6 +557,11 @@ def validate_spec(spec: dict[str, Any], repo: Path, inventory: dict[str, Any] | 
         if require(gap, ["area", "reason"], f"gaps[{index}]", errors) and gap.get("package") is not None:
             if gap["package"] not in {package.get("root") for package in packages if isinstance(package, dict)}:
                 errors.append(f"gaps[{index}].package: {gap['package']} is not a listed package root")
+        if isinstance(gap, dict) and "not_applicable" in gap:
+            if not isinstance(gap["not_applicable"], bool):
+                errors.append(f"gaps[{index}].not_applicable: true or false required")
+            elif gap["not_applicable"] and not (gap.get("package") and gap.get("part")):
+                errors.append(f"gaps[{index}].not_applicable: name the package and part the area does not apply to")
     if not isinstance(spec.get("unknowns", []), list):
         errors.append("unknowns: list required")
     if "toolchain" in spec and not errors:
@@ -970,12 +976,17 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
                for item in detectors])
         + "\nA local detector that fails or is missing makes coverage `incomplete`.\n"
         if detectors else "No project-local detectors.\n")
-    gaps = list(spec.get("gaps", []))
+    gaps = [gap for gap in spec.get("gaps", []) if not gap.get("not_applicable")]
+    not_applicable = [gap for gap in spec.get("gaps", []) if gap.get("not_applicable")]
     unknowns = spec.get("unknowns", [])
     blocks["coverage"] = "## Coverage gaps and unknowns\n\nCarry every entry touching the reviewed scope into the report.\n\n" + (
-        table(["area", "reason"], [[gap["area"], gap["reason"]] for gap in gaps])
+        table(["area", "reason"], [[gap["area"] + (f" ({gap['package']} / {gap['part']})" if gap.get("part") else ""), gap["reason"]]
+                                   for gap in gaps])
         if gaps else "No repository-specific coverage gaps recorded in spec; consult the Data access detector columns and per-scope runtime coverage status (`partial` / `incomplete` / `unavailable`) rather than treating unanalyzed stacks as clean.\n") + (
-        "\nUnknowns:\n\n" + "\n".join(f"- {item}" for item in unknowns) + "\n" if unknowns else "")
+        "\nUnknowns:\n\n" + "\n".join(f"- {item}" for item in unknowns) + "\n" if unknowns else "") + (
+        "\nNot applicable (the area has nothing to review in that part; report it as not applicable, not as a gap):\n\n"
+        + table(["package", "part", "area", "reason"], [[gap["package"], gap["part"], gap["area"], gap["reason"]] for gap in not_applicable])
+        if not_applicable else "")
     inputs = inputs_by_block(spec, repo)
     listed = sorted({path for paths in inputs.values() for path in paths})
     blocks["provenance"] = (
@@ -1003,12 +1014,13 @@ def toolchain_block(spec: dict[str, Any], repo: Path, inventory: dict[str, Any],
             for area in areas:
                 row = next((item for item in matrix if item["package"] == package["root"] and item["part"] == part["id"]
                             and item["area"] == area), None)
-                cells.append("n/a" if row is None else ", ".join(row["tools"]) if row["tools"] else "gap" if row["gap"] else "**uncovered**")
+                cells.append("n/a" if row is None else ", ".join(row["tools"]) if row["tools"]
+                             else "not applicable" if row["not_applicable"] else "gap" if row["gap"] else "**uncovered**")
             libs = f" ({', '.join(part['libraries'])})" if part.get("libraries") else ""
             rows.append([f"`{package['root']}`", f"{part['id']}{libs}", part["files"], *cells])
     text = (head + "Each package is split into parts: frameworks from the detector catalog, or plain languages. Every "
             "part and review area has a selected tool or a recorded gap (`gap`, see *Coverage gaps*); `n/a` areas do "
-            "not apply to that part. A tool runs only on the scope files of the parts it was selected for.\n\n"
+            "not apply to that kind of part, and `not applicable` cells were judged empty for this repository. A tool runs only on the scope files of the parts it was selected for.\n\n"
             + table(["package", "part", "files", *areas], rows))
     used = sorted({entry["tool"] for entry in effective_toolchain(spec) if entry.get("tool") in tools}, key=lambda t: frameworks.rank(tools[t]))
     tool_rows = []

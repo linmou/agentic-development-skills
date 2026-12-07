@@ -17,6 +17,7 @@ Placeholders: {repo} package root, {scope_file} newline list of scope paths rela
 {scope_paths} inline argv expansion of scope paths relative to {repo}, {out} output file path,
 {manifest_dir} manifest directory, {scripts} the directory holding this file (the skill's scripts/),
 {bin} the catalog tool's installed executable, {rules} the tool's copied rule folder, {work} a scratch folder.
+A command containing {file} runs once per scope file; the outputs reach the adapter as records separated by RECORD_SEP.
 
 Catalog tools (selected from the detector catalog, see frameworks.py) add:
 - `tool`: `{"id", "method", "bin", "version"}`. The executable is resolved from the child's `.tools/` folder
@@ -55,7 +56,7 @@ from typing import Any
 sys.dont_write_bytecode = True  # never leave __pycache__ inside a skill folder
 
 SCHEMA = "csm-detectors/1"
-ADAPTERS = ("lizard_csv", "jscpd_json", "deno_lint_json", "deno_check_text", "squawk_json")
+ADAPTERS = ("lizard_csv", "jscpd_json", "deno_lint_json", "deno_check_text", "squawk_json", "deno_info_json")
 FORMATS = ("csm", "sarif", *ADAPTERS)
 SCRIPTS = Path(__file__).resolve().parent
 TOOL_BIN_DIRS = {"npm": ("npm", "node_modules", ".bin"), "pip": ("py", "bin"), "go": ("go", "bin")}
@@ -265,7 +266,76 @@ def adapt(fmt: str, stdout: str, stderr: str, exit_code: int, repo: Path, work: 
             else:
                 findings.append(entry)
         return {"status": "partial" if omissions else "covered", "findings": findings, "omissions": omissions}
+    if fmt == "deno_info_json":
+        return _deno_cycles(stdout, repo, label)
     return None
+
+
+def _deno_cycles(stdout: str, repo: Path, label: str) -> dict[str, Any] | None:
+    """Import cycles among local modules, from one `deno info --json` graph per scope file."""
+    graph: dict[str, set[str]] = {}
+    omissions: list[Any] = []
+    parsed = 0
+    for record in stdout.split(RECORD_SEP.strip("\n")):
+        if not record.strip():
+            continue
+        try:
+            data = json.loads(record)
+        except json.JSONDecodeError:
+            return None
+        if "error" in data:
+            omissions.append({"file": data.get("file"), "message": data["error"]})
+            continue
+        parsed += 1
+        for module in data.get("modules") or []:
+            source = module.get("local") or ""
+            if not str(module.get("specifier", "")).startswith("file://") or not source:
+                continue
+            edges = graph.setdefault(_relpath(source, repo), set())
+            for dep in module.get("dependencies") or []:
+                target = ((dep.get("code") or {}).get("specifier") or "")
+                if target.startswith("file://"):
+                    edges.add(_relpath(target[len("file://"):], repo))
+    if not parsed and not omissions:
+        return {"status": "covered", "findings": [], "omissions": []}
+    findings = [_finding("import_cycle", "deno info", cycle[0], 1, "import cycle: " + " -> ".join([*cycle, cycle[0]]), label,
+                         cycle=cycle) for cycle in _cycles(graph)]
+    return {"status": "partial" if omissions else "covered", "findings": findings, "omissions": omissions}
+
+
+def _cycles(graph: dict[str, set[str]]) -> list[list[str]]:
+    """Strongly connected components with more than one module (or a self-import), each as a sorted module list."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    found: list[list[str]] = []
+
+    def visit(node: str) -> None:
+        index[node] = low[node] = len(index)
+        stack.append(node)
+        on_stack.add(node)
+        for nxt in sorted(graph.get(node, ())):
+            if nxt not in index:
+                visit(nxt)
+                low[node] = min(low[node], low[nxt])
+            elif nxt in on_stack:
+                low[node] = min(low[node], index[nxt])
+        if low[node] == index[node]:
+            component = []
+            while True:
+                item = stack.pop()
+                on_stack.discard(item)
+                component.append(item)
+                if item == node:
+                    break
+            if len(component) > 1 or node in graph.get(node, ()):
+                found.append(sorted(component))
+
+    for node in sorted(graph):
+        if node not in index:
+            visit(node)
+    return sorted(found)
 
 
 def _normalize_sarif_uri(uri: str, base_id: str | None, bases: dict[str, Any], repo: Path) -> str:
@@ -398,6 +468,23 @@ def classify(exit_code: int, timed_out: bool, result: Any) -> str:
     return "findings" if result["findings"] else "clean"
 
 
+RECORD_SEP = "\n\x1e\n"
+
+
+def _call(cmd: list[str], cwd: Path, env: dict[str, str], timeout: int) -> tuple[int, str, str, bool]:
+    try:
+        completed = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env, timeout=timeout)
+        return completed.returncode, completed.stdout, completed.stderr, False
+    except FileNotFoundError as exc:
+        return 127, "", str(exc), False
+    except PermissionError as exc:
+        return 126, "", str(exc), False
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else exc.stdout or ""
+        stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else exc.stderr or ""
+        return 124, stdout, stderr, True
+
+
 def run_one(detector: dict[str, Any], repo: Path, scope: list[str], manifest_dir: Path, out: Path,
             sarif_raw_out: Path | None = None, tools_dir: Path | None = None, parts_order: list[str] | None = None,
             require_verified: bool = True) -> dict[str, Any]:
@@ -443,17 +530,26 @@ def run_one(detector: dict[str, Any], repo: Path, scope: list[str], manifest_dir
     start = time.time()
     timed_out = False
     try:
-        completed = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, env=env,
-                                   timeout=int(detector.get("timeout", 300)))
-        exit_code, stdout, stderr = completed.returncode, completed.stdout, completed.stderr
-    except FileNotFoundError as exc:
-        exit_code, stdout, stderr = 127, "", str(exc)
-    except PermissionError as exc:
-        exit_code, stdout, stderr = 126, "", str(exc)
-    except subprocess.TimeoutExpired as exc:
-        exit_code, timed_out = 124, True
-        stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else exc.stdout or ""
-        stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else exc.stderr or ""
+        if any("{file}" in arg for arg in detector["command"]):
+            # One call per scope file (tools such as `deno info` take a single file). Each call's stdout is one record
+            # separated by RECORD_SEP; a failed call becomes {"file", "error"} for the adapter to report as an omission.
+            cmd = expand(detector["command"], {**values, "file": "{file}"}, scope=files)
+            records: list[str] = []
+            exit_code, stderr = 0, ""
+            targets = sorted({member for item in files for member in (
+                [item] if (repo / item).is_file() else
+                [c.relative_to(repo).as_posix() for c in (repo / item).rglob("*")
+                 if c.is_file() and not set(c.relative_to(repo).parts) & IGNORED_PARTS])})
+            for name in targets:
+                one = [arg.replace("{file}", name) for arg in cmd]
+                code, out_text, err_text, timed_out = _call(one, repo, env, int(detector.get("timeout", 300)))
+                if code in (126, 127) or timed_out:
+                    exit_code, stderr = (124 if timed_out else code), err_text
+                    break
+                records.append(out_text if code == 0 else json.dumps({"file": name, "error": err_text.strip()[-500:]}))
+            stdout = RECORD_SEP.join(records)
+        else:
+            exit_code, stdout, stderr, timed_out = _call(cmd, repo, env, int(detector.get("timeout", 300)))
     finally:
         Path(scope_file).unlink(missing_ok=True)
     result: Any = None

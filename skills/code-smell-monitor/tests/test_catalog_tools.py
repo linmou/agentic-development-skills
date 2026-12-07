@@ -97,6 +97,24 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(result["omissions"][0]["line"], 5)
         self.assertEqual(self.adapt("squawk_json", "")["status"], "covered")
 
+    def test_deno_info_records_become_import_cycles_and_failed_files_omissions(self):
+        def graph(*edges):
+            modules = {}
+            for src, dst in edges:
+                modules.setdefault(src, []).append(dst)
+            return json.dumps({"modules": [
+                {"specifier": f"file://{self.repo}/{src}", "local": f"{self.repo}/{src}",
+                 "dependencies": [{"specifier": f"./{dst}", "code": {"specifier": f"file://{self.repo}/{dst}"}} for dst in dsts]}
+                for src, dsts in modules.items()] + [{"specifier": "https://esm.sh/x", "local": "/cache/x"}]})
+        records = [graph(("f/a.ts", "f/b.ts"), ("f/b.ts", "f/a.ts"), ("f/b.ts", "f/c.ts")),
+                   graph(("f/c.ts", "f/d.ts")), json.dumps({"file": "f/bad.ts", "error": "Module not found"})]
+        result = self.adapt("deno_info_json", local.RECORD_SEP.join(records))
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual([item["cycle"] for item in result["findings"]], [["f/a.ts", "f/b.ts"]])
+        self.assertEqual(result["omissions"], [{"file": "f/bad.ts", "message": "Module not found"}])
+        self.assertEqual(self.adapt("deno_info_json", graph(("f/a.ts", "f/a.ts")))["findings"][0]["cycle"], ["f/a.ts"])
+        self.assertIsNone(self.adapt("deno_info_json", "not json"))
+
     def test_classify_new_statuses(self):
         self.assertEqual(local.classify(0, False, {"status": "not_applicable", "findings": []}), "not_applicable")
         self.assertEqual(local.classify(0, False, {"status": "unverified", "findings": []}), "unverified")
@@ -172,6 +190,25 @@ class ToolStateTests(unittest.TestCase):
         with mock.patch.object(toolchain, "_run", return_value={"exit_code": 0}):  # no real npm install
             toolchain.install(self.child, tools_dir=self.tools)
         self.assertEqual(toolchain.status(self.child, self.tools)["tools"][0]["verified"], False)
+
+    def test_file_placeholder_runs_the_tool_once_per_scope_file(self):
+        script = self.tools / "npm/node_modules/.bin/one-file"
+        write(script, "#!" + sys.executable + "\nimport json, sys\nprint(json.dumps({'modules': [], 'seen': sys.argv[1:]}))\n")
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        write(self.repo / "f/a.ts", "export {};\n")
+        write(self.repo / "f/node_modules/x.ts", "export {};\n")
+        seen = []
+        real = local._call
+        def spy(cmd, *args):
+            seen.append(cmd[1:])
+            return real(cmd, *args)
+        detector = {"id": "one-file", "command": ["{bin}", "{file}"], "format": "deno_info_json", "categories": ["coupling"],
+                    "tool": {"id": "one-file", "method": "npm", "bin": "one-file", "version": "1"}}
+        with mock.patch.object(local, "_call", side_effect=spy):
+            item = local.run_one(detector, self.repo, ["f", "db/a.sql"], self.child / "detectors", Path(self.tmp.name) / "o.json",
+                                 tools_dir=self.tools, require_verified=False)
+        self.assertEqual(item["status"], "clean")
+        self.assertEqual(sorted(seen), [["db/a.sql"], ["f/a.ts"]])  # directories expanded, node_modules skipped
 
     def test_parts_filter_keeps_only_the_detectors_part_and_empty_is_not_applicable(self):
         self.install_fake()
