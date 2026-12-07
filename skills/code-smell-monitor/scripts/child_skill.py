@@ -87,6 +87,9 @@ def copied_sources(spec: dict[str, Any] | None = None) -> dict[str, Path]:
             tool = tools.get(tool_id)
             if not tool:
                 continue
+            script = (tool.get("install") or {}).get("script")
+            if (tool.get("install") or {}).get("method") == "bundled" and script and script.endswith(".py"):
+                files[f"scripts/{script}"] = UPSTREAM / "scripts" / script  # bundled runnable tool, copied only when selected
             folders = [*(tool.get("fixtures") or {}).get("positive", []), *(tool.get("fixtures") or {}).get("negative", [])]
             folders += [tool["rules"]] if tool.get("rules") else []
             for folder in folders:
@@ -171,6 +174,7 @@ def draft_spec(inventory: dict[str, Any]) -> dict[str, Any]:
                        "use": "TODO: how reviews use this configuration"} for item in inventory["analyzer_configs"]],
         "rules": [], "constraints": [], "data_access": {"query_apis": [], "entrypoints": []},
         "toolchain": draft_toolchain(inventory), "local_tools": [], "detectors": [], "gaps": draft_gaps(inventory),
+        "runtime_checks": draft_runtime_checks(inventory),
         "unknowns": ["Governing decisions not yet assessed: read instruction and decision candidates before adding constraints."],
     }
 
@@ -220,13 +224,33 @@ def draft_toolchain(inventory: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"tool": tool, "package": root, "parts": sorted(parts)} for (root, tool), parts in sorted(chosen.items())]
 
 
-def draft_gaps(inventory: dict[str, Any]) -> list[dict[str, Any]]:
-    """A TODO gap for every package, part and area the draft toolchain leaves uncovered; the agent must explain each."""
+def draft_runtime_checks(inventory: dict[str, Any]) -> list[dict[str, Any]]:
+    """A pending runtime check wherever a runtime tool could cover a cell the draft toolchain leaves uncovered. Only a
+    human moves it to approved or declined; the agent never decides it."""
+    _, tools = catalog_tools()
     spec = {"packages": [{"root": package["root"]} for package in inventory.get("packages", []) if package.get("stacks")],
             "toolchain": draft_toolchain(inventory), "gaps": []}
+    parts_by_root = inventory_parts(inventory)
+    wanted: dict[tuple[str, str], set[str]] = {}
+    for row in coverage_matrix(spec, inventory):
+        if row["tools"]:
+            continue
+        part = next(item for item in parts_by_root.get(row["package"], []) if item["id"] == row["part"])
+        for suggestion in frameworks.runtime_suggestions([part], tools):
+            if row["area"] in suggestion["areas"]:
+                wanted.setdefault((row["package"], suggestion["tool"]), set()).add(row["part"])
+    return [{"tool": tool, "package": root, "parts": sorted(parts), "decision": "pending"}
+            for (root, tool), parts in sorted(wanted.items())]
+
+
+def draft_gaps(inventory: dict[str, Any]) -> list[dict[str, Any]]:
+    """A TODO gap for every package, part and area the draft toolchain leaves uncovered and no runtime check could
+    cover; the agent must explain each."""
+    spec = {"packages": [{"root": package["root"]} for package in inventory.get("packages", []) if package.get("stacks")],
+            "toolchain": draft_toolchain(inventory), "gaps": [], "runtime_checks": draft_runtime_checks(inventory)}
     return [{"area": row["area"], "package": row["package"], "part": row["part"],
              "reason": "TODO: no catalog tool selected; explain why this area is not covered, or add a local tool"}
-            for row in coverage_matrix(spec, inventory) if not row["tools"]]
+            for row in coverage_matrix(spec, inventory) if not row["tools"] and not row["pending_decision"]]
 
 
 def selected_parts(entry: dict[str, Any], tool: dict[str, Any], parts: list[dict[str, Any]]) -> list[str]:
@@ -254,11 +278,15 @@ def coverage_matrix(spec: dict[str, Any], inventory: dict[str, Any]) -> list[dic
                     if area in detector.get("categories", []) and (not detector.get("packages") or root in detector["packages"]) \
                             and (not detector.get("parts") or part["id"] in detector["parts"]):
                         covering.append(f"detector:{detector['id']}")
+                runtime = runtime_cells(spec, tools, root, part, area)
+                covering += [f"runtime:{tool_id}" for tool_id in runtime["approved"]]
                 gap = next((gap for gap in spec.get("gaps", []) if gap.get("area") == area
                             and gap.get("package") in (None, root) and gap.get("part") in (None, part["id"])), None)
+                pending = runtime["pending"] if not covering else []
                 rows.append({"package": root, "part": part["id"], "area": area, "tools": covering,
                              "gap": gap.get("reason") if gap and not covering else None,
-                             "not_applicable": bool(gap and not covering and gap.get("not_applicable"))})
+                             "not_applicable": bool(gap and not covering and gap.get("not_applicable")),
+                             "pending_decision": pending})
     return rows
 
 
@@ -316,21 +344,86 @@ def validate_toolchain(spec: dict[str, Any], repo: Path, inventory: dict[str, An
         if tool.get("mode") == "runtime":
             errors.append(f"{where}: runtime tool {entry['tool']} cannot run in scope commands; list it under runtime_checks")
     for index, entry in enumerate(spec.get("runtime_checks", [])):
-        where = f"runtime_checks[{index}]"
-        if require(entry, ["tool", "package", "approved_by", "edits"], where, errors):
-            tool = tools.get(entry["tool"])
-            if tool is None or tool.get("mode") != "runtime":
-                errors.append(f"{where}.tool: {entry['tool']!r} is not a runtime tool")
-            for path in entry.get("edits", []):
-                check_path(repo, path, f"{where}.edits", errors)
+        errors += validate_runtime_check(entry, f"runtime_checks[{index}]", tools, roots, parts_by_root, repo)
     for row in coverage_matrix(spec, inventory):
-        if not row["tools"] and not row["gap"]:
+        if not row["tools"] and not row["gap"] and not row["pending_decision"]:
             candidates = next((item["tools"] for item in catalog_candidates(inventory, spec)
                                if item["package"] == row["package"] and item["part"] == row["part"] and item["area"] == row["area"]), [])
             hint = f"select one of {', '.join(candidates)}" if candidates else "no catalog tool applies; add a local tool"
+            runtime = sorted({item["tool"] for item in frameworks.runtime_suggestions(
+                [part for part in parts_by_root.get(row["package"], []) if part["id"] == row["part"]], tools)
+                if row["area"] in item["areas"]})
+            hint += f"; or record a pending runtime check for a human to decide ({', '.join(runtime)})" if runtime else ""
             errors.append(f"coverage: {row['package']} / {row['part']} / {row['area']} is uncovered: {hint}, "
                           "or record a gap with this area, package and part")
     return errors
+
+
+DECISIONS = ("pending", "approved", "declined")
+ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+
+
+def validate_runtime_check(entry: Any, where: str, tools: dict[str, Any], roots: set[Any],
+                           parts_by_root: dict[str, list[dict[str, Any]]], repo: Path) -> list[str]:
+    """A runtime check is a decision a human owns. The agent may only record it as `pending`; `approved` and
+    `declined` carry who decided and when, and an approval names the fields the tool's `decision.requires` lists."""
+    errors: list[str] = []
+    if not require(entry, ["tool", "package", "decision"], where, errors) or \
+            not all(isinstance(entry, dict) and entry.get(key) for key in ("tool", "package", "decision")):
+        if isinstance(entry, dict) and "approved_by" in entry:
+            errors.append(f"{where}: use decision: approved with decided_by and decided_on instead of approved_by")
+        return errors
+    tool = tools.get(entry["tool"])
+    if tool is None or tool.get("mode") != "runtime":
+        return errors + [f"{where}.tool: {entry['tool']!r} is not a runtime tool"]
+    if entry["package"] not in roots:
+        errors.append(f"{where}.package: {entry['package']} is not a listed package root")
+    parts = parts_by_root.get(entry["package"], [])
+    for part in entry.get("parts", []) or []:
+        found = next((item for item in parts if item["id"] == part), None)
+        if found is None or not frameworks.applies(tool, found):
+            errors.append(f"{where}.parts: {entry['tool']} does not apply to {part} in {entry['package']}")
+    decision = entry["decision"]
+    if decision not in DECISIONS:
+        return errors + [f"{where}.decision: one of {', '.join(DECISIONS)}"]
+    decided = [key for key in ("decided_by", "decided_on") if entry.get(key)]
+    if decision == "pending":
+        if decided:
+            errors.append(f"{where}: a pending decision has no {' or '.join(decided)}; set decision when a human decides")
+        return errors
+    for key in ("decided_by", "decided_on"):
+        if not entry.get(key):
+            errors.append(f"{where}.{key}: required for a {decision} decision (the human who decided, and the date)")
+    if decision == "declined":
+        if not entry.get("reason"):
+            errors.append(f"{where}.reason: required for a declined decision")
+        return errors
+    for key in (tool.get("decision") or {}).get("requires", []):
+        if key == "edits":
+            if not isinstance(entry.get("edits"), list):
+                errors.append(f"{where}.edits: list of the files changed to enable this check required")
+            continue
+        if not entry.get(key):
+            errors.append(f"{where}.{key}: required to approve {entry['tool']}")
+    if entry.get("connection_env") and not ENV_NAME.match(str(entry["connection_env"])):
+        errors.append(f"{where}.connection_env: the NAME of an environment variable (e.g. CSM_DB_URL), never a connection string")
+    for path in entry.get("edits", []) or []:
+        check_path(repo, path, f"{where}.edits", errors)
+    return errors
+
+
+def runtime_cells(spec: dict[str, Any], tools: dict[str, Any], root: str, part: dict[str, Any], area: str) -> dict[str, list[str]]:
+    """Runtime checks for one cell, by decision."""
+    out: dict[str, list[str]] = {decision: [] for decision in DECISIONS}
+    for entry in spec.get("runtime_checks", []):
+        tool = tools.get(entry.get("tool")) if isinstance(entry, dict) else None
+        if not tool or entry.get("package") != root or area not in tool["areas"] or not frameworks.applies(tool, part):
+            continue
+        if entry.get("parts") and part["id"] not in entry["parts"]:
+            continue
+        if entry.get("decision") in out:
+            out[entry["decision"]].append(tool["id"])
+    return out
 
 
 def tool_entry(tool: dict[str, Any], repo: Path, child: Path) -> dict[str, Any]:
@@ -1015,6 +1108,7 @@ def toolchain_block(spec: dict[str, Any], repo: Path, inventory: dict[str, Any],
                 row = next((item for item in matrix if item["package"] == package["root"] and item["part"] == part["id"]
                             and item["area"] == area), None)
                 cells.append("n/a" if row is None else ", ".join(row["tools"]) if row["tools"]
+                             else "awaiting decision" if row["pending_decision"]
                              else "not applicable" if row["not_applicable"] else "gap" if row["gap"] else "**uncovered**")
             libs = f" ({', '.join(part['libraries'])})" if part.get("libraries") else ""
             rows.append([f"`{package['root']}`", f"{part['id']}{libs}", part["files"], *cells])
@@ -1046,15 +1140,56 @@ def toolchain_block(spec: dict[str, Any], repo: Path, inventory: dict[str, Any],
     if local:
         text += "\nTools added for this repository (not in the catalog), with the repository rule that allows each:\n\n" + table(
             ["tool", "allowed by", "sources"], [[f"`{tool['id']}`", tool["policy"]["statement"], tool["policy"]["sources"]] for tool in local])
-    runtime = spec.get("runtime_checks", [])
-    suggestions = [row for package in spec["packages"]
-                   for row in frameworks.runtime_suggestions(parts_by_root.get(package["root"], []), tools)]
-    if runtime:
-        text += "\nRuntime checks enabled with the user's approval (they run in the repository's tests, not in scope commands):\n\n" + table(
-            ["tool", "package", "approved by", "edited files"], [[item["tool"], item["package"], item["approved_by"], item["edits"]] for item in runtime])
-    elif suggestions:
-        text += ("\nRuntime detectors exist for these parts. Enabling one edits test configuration, so ask the user first: "
-                 + ", ".join(sorted({f"`{row['tool']}` ({row['part']})" for row in suggestions})) + ".\n")
+    text += runtime_section(spec, tools, parts_by_root)
+    return text
+
+
+def runtime_section(spec: dict[str, Any], tools: dict[str, Any], parts_by_root: dict[str, list[dict[str, Any]]]) -> str:
+    """Runtime checks: pending decisions written for the human who must make them, then approved and declined ones."""
+    checks = [entry for entry in spec.get("runtime_checks", []) if isinstance(entry, dict) and entry.get("tool") in tools]
+    covered = {(entry["package"], entry["tool"]) for entry in checks}
+    unrecorded = sorted({(package["root"], row["tool"], row["part"]) for package in spec["packages"]
+                         for row in frameworks.runtime_suggestions(parts_by_root.get(package["root"], []), tools)
+                         if (package["root"], row["tool"]) not in covered})
+    text = ""
+    pending = [entry for entry in checks if entry.get("decision") == "pending"]
+    if pending:
+        text += ("\n### Decisions for a human\n\nThese checks need access the agent must not grant itself (a live database, "
+                 "or edits to test configuration). Reviews never run them, and the matching coverage cells read "
+                 "*awaiting decision* until a person decides. Agents: show each question to the user verbatim; do not "
+                 "answer it, and never ask for or store a credential.\n")
+        for entry in pending:
+            decision = tools[entry["tool"]].get("decision") or {}
+            parts = ", ".join(entry.get("parts") or [part["id"] for part in parts_by_root.get(entry["package"], [])
+                                                     if frameworks.applies(tools[entry["tool"]], part)])
+            fields = ", ".join(f"`{key}`" for key in ["decided_by", "decided_on", *decision.get("requires", [])])
+            text += (f"\n**`{entry['tool']}` for `{entry['package']}` ({parts})**\n\n"
+                     f"- Question: {decision.get('question')}\n- Reads: {decision.get('reads')}\n- Risks: {decision.get('risks')}\n"
+                     f"- If declined: {decision.get('if_declined', 'the area stays a coverage gap.')}\n"
+                     f"- To approve, set `decision: approved` and {fields} on this `runtime_checks` entry of the spec "
+                     "(`connection_env` is the *name* of an environment variable holding the connection string, never "
+                     "the string itself), then re-render. To decline, set `decision: declined`, `decided_by`, "
+                     "`decided_on` and `reason`.\n")
+    approved = [entry for entry in checks if entry.get("decision") == "approved"]
+    if approved:
+        text += "\nRuntime checks a person approved (run them by hand or in tests, never from scope commands):\n\n" + table(
+            ["tool", "package", "decided by", "on", "target", "connection env", "edited files"],
+            [[entry["tool"], entry["package"], entry.get("decided_by"), entry.get("decided_on"), entry.get("target", ""),
+              entry.get("connection_env", ""), entry.get("edits", [])] for entry in approved])
+        for entry in approved:
+            commands = tools[entry["tool"]].get("commands") or []
+            if commands:
+                env = entry.get("connection_env") or "CONNECTION_ENV"
+                text += (f"\n`{entry['tool']}` read-only commands (target: {entry.get('target', 'unspecified')}):\n\n```bash\n"
+                         + "\n".join(command.replace("${connection_env}", "${" + env + "}") for command in commands) + "\n```\n")
+    declined = [entry for entry in checks if entry.get("decision") == "declined"]
+    if declined:
+        text += "\nRuntime checks a person declined:\n\n" + table(
+            ["tool", "package", "decided by", "on", "reason"],
+            [[entry["tool"], entry["package"], entry.get("decided_by"), entry.get("decided_on"), entry.get("reason")] for entry in declined])
+    if unrecorded:
+        text += ("\nRuntime tools also apply to: " + ", ".join(f"`{tool}` ({root} / {part})" for root, tool, part in unrecorded)
+                 + ". Record one as a pending runtime check to put the question to a human.\n")
     return text
 
 
@@ -1474,6 +1609,14 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
                              for check in entry.get("checks", [])]
             elif unverified:
                 warnings.append(f"catalog tools installed but not verified: {', '.join(unverified)}")
+    try:
+        recorded_spec = json.loads((child / "provenance.json").read_text(encoding="utf-8")).get("spec") or {}
+    except (OSError, json.JSONDecodeError):
+        recorded_spec = {}
+    pending = [f"{entry.get('tool')} ({entry.get('package')})" for entry in recorded_spec.get("runtime_checks", [])
+               if isinstance(entry, dict) and entry.get("decision") == "pending"]
+    if pending:
+        warnings.append(f"runtime checks awaiting a human decision (see *Decisions for a human* in SKILL.md): {', '.join(pending)}")
     result: dict[str, Any] = {"valid": not errors, "errors": errors, "warnings": warnings}
     if run_fixtures:
         result["fixture_checks"] = fixtures

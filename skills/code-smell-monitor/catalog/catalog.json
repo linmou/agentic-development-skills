@@ -222,6 +222,37 @@
       "fixtures": {"positive": ["fixtures/deno-cycles/positive"], "negative": ["fixtures/deno-cycles/negative"]}
     },
     {
+      "id": "sql-complexity", "title": "Complexity of SQL and PL/pgSQL routine bodies", "areas": ["complexity"],
+      "applies_to": {"frameworks_any": ["postgres-sql"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "bundled", "script": "sql_complexity.py"},
+      "run": ["{python}", "{scripts}/sql_complexity.py", "--repo", "{repo}", "--scope-file", "{scope_file}", "--out", "{out}",
+              "--max-ccn", "15", "--max-length", "100", "--max-nesting", "5"],
+      "output": "csm",
+      "misses": "Only dollar-quoted CREATE FUNCTION/PROCEDURE and DO bodies; old single-quoted bodies, dynamic SQL in EXECUTE strings and view or policy expressions are not measured.",
+      "fixtures": {"positive": ["fixtures/sql-complexity/positive"], "negative": ["fixtures/sql-complexity/negative"]}
+    },
+    {
+      "id": "postgres-live-query-review", "title": "Read-only query statistics and plans from a live Postgres database",
+      "areas": ["data_access"],
+      "applies_to": {"frameworks_any": ["postgres-sql"]},
+      "mode": "runtime", "maturity": "experimental",
+      "install": {"method": "system", "bin": "psql"},
+      "decision": {
+        "question": "May reviews connect to a live Postgres database to read query statistics and EXPLAIN plans for the SQL in this part?",
+        "reads": "pg_stat_statements (slowest and most frequent statements, including query text), pg_stat_user_tables (sequential vs index scans) and plain EXPLAIN plans (statements are planned, not executed). No table rows are selected.",
+        "risks": "Needs credentials for a real database; query text in statistics can contain literal values; load is small but not zero. Prefer a local or branch database over production.",
+        "requires": ["target", "connection_env"],
+        "if_declined": "data_access for this part stays a coverage gap; static SQL tools do not measure query cost."
+      },
+      "commands": [
+        "psql \"${connection_env}\" -v ON_ERROR_STOP=1 -c \"select calls, round(total_exec_time) as total_ms, round(mean_exec_time::numeric, 1) as mean_ms, rows, left(query, 200) as query from pg_stat_statements order by total_exec_time desc limit 25\"",
+        "psql \"${connection_env}\" -v ON_ERROR_STOP=1 -c \"select relname, seq_scan, seq_tup_read, idx_scan, n_live_tup from pg_stat_user_tables where seq_scan > 0 order by seq_tup_read desc limit 25\"",
+        "psql \"${connection_env}\" -v ON_ERROR_STOP=1 -c \"EXPLAIN (FORMAT JSON) <statement under review>\""
+      ],
+      "misses": "Only what the chosen database has executed (pg_stat_statements must be enabled); plans reflect that database's data volume, which may differ from production."
+    },
+    {
       "id": "squawk", "title": "Squawk PostgreSQL migration linter", "areas": ["static_safety"],
       "applies_to": {"languages_any": ["sql"], "frameworks_any": ["postgres-sql"]},
       "mode": "static", "maturity": "stable",

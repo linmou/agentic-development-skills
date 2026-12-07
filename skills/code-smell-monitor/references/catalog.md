@@ -54,6 +54,15 @@ A selected tool that is not installed reports `unavailable`, and one whose fixtu
 
 Builtin suites still run whole on any scope containing their language's files until their logic moves into catalog-style tools.
 
+## SQL complexity
+
+`sql-complexity` (bundled, `scripts/sql_complexity.py`) measures dollar-quoted `CREATE FUNCTION`/`PROCEDURE` and `DO` bodies the way lizard measures functions in other languages:
+- cyclomatic complexity: IF, ELSIF, WHEN, LOOP, plus AND/OR in conditions, but not inside `(SELECT ...)` subqueries;
+- length;
+- nesting.
+
+Comments, string literals, nested dollar-quoted strings (often JSON or prose seed data) and quoted identifiers are removed first. Bundled tools with a `run` template need no install, but `toolchain.py verify` still runs their fixtures.
+
 ## Tools the catalog lacks
 
 The agent may add a tool under the spec's `local_tools[]` (same shape as a catalog tool) only when the repository allows it:
@@ -65,8 +74,13 @@ The agent may add a tool under the spec's `local_tools[]` (same shape as a catal
 
 ## Runtime detectors
 
-Runtime tools (`mode: "runtime"`: query counters, N+1 detectors hooked into tests, profilers) need changes to the repository's test configuration, so they never run from scope commands:
+Runtime tools (`mode: "runtime"`) need access the agent must not grant itself. Examples: a connection to a live database (`postgres-live-query-review`: `pg_stat_statements` and plain `EXPLAIN` plans), or edits to test configuration (query counters, N+1 detectors hooked into tests). They never run from scope commands. Whether they run at all is a **human decision**, and the meta-skill only provides the interface for it:
 
-1. Explain to the user which test configuration would change and what the tool would report.
-2. Only after the user approves, make the edits and record `runtime_checks[]` entries of the form `{tool, package, approved_by, edits[]}`.
-3. Without approval, the area stays a `gaps` entry.
+- **The tool describes the decision.** A runtime catalog or local tool carries `decision: {question, reads, risks, requires[], if_declined}`. `requires` lists the fields an approval must fill: `target` (which database or environment), `connection_env` (the *name* of an environment variable holding the connection string), and `edits` (files changed to enable the check). It may also list read-only `commands` to run once the check is approved.
+- **The agent records the question, never the answer.** `discover --draft-spec` adds `runtime_checks[]` entries `{tool, package, parts, decision: "pending"}` for cells only a runtime tool could cover. Validation rejects a pending entry that carries `decided_by` or `decided_on`. A pending entry fills its coverage cell as *awaiting decision*, and `validate` warns while any decision is pending.
+- **The child shows the question.** Its *Decisions for a human* section prints the question, what the check reads, the risks, what declining means, and exactly which fields to set. Agents show the question to the user verbatim and never ask for or store a credential.
+- **A human decides:**
+  - `decision: "approved"`: needs `decided_by`, `decided_on` and the `requires` fields. `connection_env` must be an environment variable name; a connection string is rejected. The cell then counts as covered (`runtime:<tool>`), and the child lists the read-only commands with that variable.
+  - `decision: "declined"`: needs `decided_by`, `decided_on` and `reason`. The cell then needs a written gap.
+
+The meta-skill ships no credentials and runs no live query itself. The commands only read statistics and plans (plain `EXPLAIN`, never `EXPLAIN ANALYZE`, which would execute the statement).

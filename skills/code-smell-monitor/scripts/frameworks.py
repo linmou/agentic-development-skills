@@ -23,6 +23,8 @@ CATALOG_SCHEMA = "csm-catalog/1"
 CATALOG_PATH = Path(__file__).resolve().parents[1] / "catalog" / "catalog.json"
 MATURITY_RANK = {"stable": 0, "experimental": 1, "starter": 2}
 METHOD_RANK = {"builtin": 0, "bundled": 1}
+# Fields a human fills when approving a runtime check (see child_skill.validate_toolchain).
+DECISION_FIELDS = ("target", "connection_env", "edits")
 MANAGED_METHODS = ("npm", "pip", "go", "system")
 IMPORT_SCAN_LIMIT = 400  # files read per part when looking for library imports
 IMPORT_SCAN_BYTES = 65536
@@ -123,6 +125,19 @@ def validate_tools(tools: list[Any], catalog: dict[str, Any], base: Path | None 
                         for item in fixtures[kind]:
                             if not (base / item).exists():
                                 errors.append(f"{where}.fixtures.{kind}: {item} missing")
+        if method == "bundled" and tool.get("run"):
+            if not tool.get("output"):
+                errors.append(f"{where}.output: required")
+            fixtures = tool.get("fixtures") or {}
+            if not fixtures.get("positive") or not fixtures.get("negative"):
+                errors.append(f"{where}.fixtures: positive and negative fixtures required")
+        if tool.get("mode") == "runtime":
+            decision = tool.get("decision")
+            if not isinstance(decision, dict) or not all(decision.get(key) for key in ("question", "reads", "risks")):
+                errors.append(f"{where}.decision: question, reads and risks required (a human decides whether this runs)")
+            elif not set(decision.get("requires", [])) <= set(DECISION_FIELDS):
+                errors.append(f"{where}.decision.requires: only {', '.join(DECISION_FIELDS)}")
+        if method in MANAGED_METHODS:
             if tool.get("rules") and base is not None and not (base / tool["rules"]).is_dir():
                 errors.append(f"{where}.rules: {tool['rules']} missing")
     return errors

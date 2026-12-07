@@ -26,6 +26,7 @@ def load(name):
 
 
 local = load("local_detectors")
+sql = load("sql_complexity")
 toolchain = load("toolchain")
 
 
@@ -127,6 +128,41 @@ hits = [{{"file": name, "line": 0, "rule_name": "bad-thing", "message": "bad"}}
         for name in sys.argv[1:] if Path(name).is_file() and "BAD" in Path(name).read_text()]
 print(json.dumps(hits))
 """
+
+
+class SqlComplexityTests(unittest.TestCase):
+    def body(self, text):
+        return [(r["name"], sql.measure(r["body"])) for r in sql.routines(sql.strip_comments(text))]
+
+    def test_branches_conditions_loops_and_handlers_are_counted(self):
+        text = """CREATE OR REPLACE FUNCTION public.f(x int) RETURNS int LANGUAGE plpgsql AS $fn$
+        BEGIN
+          IF x > 1 AND x < 9 THEN RETURN 1; ELSIF x = 0 OR x IS NULL THEN RETURN 0; END IF;
+          FOR i IN 1..3 LOOP NULL; END LOOP;
+          RETURN CASE WHEN x > 5 THEN 2 ELSE 3 END;
+        EXCEPTION WHEN others THEN RETURN -1;
+        END; $fn$;"""
+        # 1 + IF + ELSIF + 2 WHEN + LOOP + AND + OR
+        self.assertEqual(self.body(text), [("public.f", {"complexity": 8, "length": 6, "nesting": 2})])
+
+    def test_strings_nested_dollar_quotes_comments_and_subquery_filters_are_not_branches(self):
+        text = """-- IF WHEN AND OR in a comment
+        DO $outer$
+        DECLARE doc jsonb := $doc$["if you see it, when in doubt, report it or ask"]$doc$;
+        BEGIN
+          IF EXISTS (SELECT 1 FROM t WHERE a = 1 AND b = 2 OR c = 3) THEN RAISE NOTICE 'if and or when'; END IF;
+        END $outer$;
+        INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING;"""
+        self.assertEqual(self.body(text), [("DO block", {"complexity": 2, "length": 4, "nesting": 2})])
+
+    def test_analyze_reports_only_routines_over_a_threshold(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            write(repo / "db/m.sql", "CREATE FUNCTION a() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\n"
+                  + "CREATE FUNCTION b() RETURNS int LANGUAGE plpgsql AS $$ BEGIN " + "IF true THEN NULL; END IF; " * 20 + "RETURN 1; END $$;\n")
+            write(repo / "node_modules/x/m.sql", "CREATE FUNCTION c() RETURNS int LANGUAGE plpgsql AS $$ BEGIN " + "IF true THEN NULL; END IF; " * 20 + "END $$;\n")
+            result = sql.analyze(repo, ["."], 15, 100, 5)
+        self.assertEqual([(item["file"], item["line"], item["complexity"]) for item in result["findings"]], [("db/m.sql", 2, 21)])
 
 
 class ToolStateTests(unittest.TestCase):

@@ -47,7 +47,7 @@ def cover_with_gaps(spec: dict, repo: Path) -> None:
     """Record a gap for every package, part and area the spec's toolchain leaves uncovered."""
     rows = child_skill.coverage_matrix(spec, child_skill.discover(repo))
     spec["gaps"] += [{"area": row["area"], "package": row["package"], "part": row["part"],
-                      "reason": f"No tool selected for {row['part']} in this test."} for row in rows if not row["tools"] and not row["gap"]]
+                      "reason": f"No tool selected for {row['part']} in this test."} for row in rows if not row["tools"] and not row["gap"] and not row["pending_decision"]]
 
 
 def full_spec(repo: Path) -> dict:
@@ -782,17 +782,66 @@ class ChildSkillTests(unittest.TestCase):
         runtime = {**tool, "id": "query-counter", "mode": "runtime", "areas": ["data_access"],
                    "applies_to": {"languages_any": ["python"]}}
         self.spec["local_tools"] = [tool, runtime]
+        errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
+        self.assertIn("local_tools[1].decision: question, reads and risks required", errors)
+        runtime["decision"] = {"question": "Add a query counter to the pytest config?", "reads": "Query counts per test.",
+                               "risks": "Edits conftest.py.", "requires": ["edits"]}
         self.spec["toolchain"].append({"tool": "query-counter", "package": "."})
         errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
         self.assertIn("runtime tool query-counter cannot run in scope commands", errors)
         self.spec["toolchain"].pop()
-        self.spec["runtime_checks"] = [{"tool": "query-counter", "package": "."}]
+        self.spec["runtime_checks"] = [{"tool": "query-counter", "package": ".", "approved_by": "me", "edits": []}]
+        self.assertIn("use decision: approved", "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory)))
+        self.spec["runtime_checks"] = [{"tool": "query-counter", "package": ".", "decision": "approved"}]
         errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
-        self.assertIn("runtime_checks[0]", errors)
-        self.assertIn("approved_by", errors)
-        self.spec["runtime_checks"] = [{"tool": "query-counter", "package": ".", "approved_by": "user in chat 2026-12-07",
-                                        "edits": ["pyproject.toml"]}]
+        self.assertIn("runtime_checks[0].decided_by: required", errors)
+        self.assertIn("runtime_checks[0].edits: list", errors)
+        self.spec["runtime_checks"] = [{"tool": "query-counter", "package": ".", "decision": "approved",
+                                        "decided_by": "repo owner in chat", "decided_on": "2026-12-07", "edits": ["pyproject.toml"]}]
         self.assertEqual(child_skill.validate_spec(self.spec, self.repo, inventory), [])
+
+    def test_live_database_checks_are_a_human_decision(self):
+        write(self.repo / "web/supabase/migrations/001.sql", "create table t (id int);\n")
+        inventory = child_skill.discover(self.repo)
+        draft = child_skill.draft_spec(inventory)
+        pending = [entry for entry in draft["runtime_checks"] if entry["tool"] == "postgres-live-query-review"]
+        self.assertEqual(pending, [{"tool": "postgres-live-query-review", "package": "web", "parts": ["postgres-sql"], "decision": "pending"}])
+        self.assertFalse([gap for gap in draft["gaps"] if gap.get("part") == "postgres-sql" and gap["area"] == "data_access"])
+        self.assertIn("sql-complexity", [entry["tool"] for entry in draft["toolchain"] if entry["package"] == "web"])
+        self.spec["toolchain"] = [entry for entry in draft["toolchain"] if entry["package"] in ("web", ".")]
+        self.spec["gaps"] = [gap for gap in self.spec["gaps"] if not gap.get("part")]
+        self.spec["runtime_checks"] = pending
+        cover_with_gaps(self.spec, self.repo)
+        self.assertEqual(child_skill.validate_spec(self.spec, self.repo, inventory), [])
+        row = next(item for item in child_skill.coverage_matrix(self.spec, inventory)
+                   if item["part"] == "postgres-sql" and item["area"] == "data_access")
+        self.assertEqual((row["tools"], row["pending_decision"]), ([], ["postgres-live-query-review"]))
+        self.assertEqual(self.render()["status"], "ok")
+        text = (self.child / "SKILL.md").read_text()
+        self.assertIn("### Decisions for a human", text)
+        self.assertIn("May reviews connect to a live Postgres database", text)
+        self.assertIn("awaiting decision", text)
+        self.assertNotIn("psql", text)  # no commands until a human approves
+        self.assertIn("awaiting a human decision", "\n".join(child_skill.validate_child(self.repo, self.child)["warnings"]))
+        # The agent cannot approve on its own: approval needs who, when, target and an env var NAME.
+        self.spec["runtime_checks"] = [{**pending[0], "decided_by": "agent"}]
+        self.assertIn("a pending decision has no decided_by", "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory)))
+        self.spec["runtime_checks"] = [{**pending[0], "decision": "approved", "decided_by": "repo owner", "decided_on": "2026-12-07",
+                                        "target": "local supabase", "connection_env": "postgres://user:pw@host/db"}]
+        self.assertIn("NAME of an environment variable", "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory)))
+        self.spec["runtime_checks"][0]["connection_env"] = "CSM_DB_URL"
+        self.assertEqual(child_skill.validate_spec(self.spec, self.repo, inventory), [])
+        row = next(item for item in child_skill.coverage_matrix(self.spec, inventory)
+                   if item["part"] == "postgres-sql" and item["area"] == "data_access")
+        self.assertEqual(row["tools"], ["runtime:postgres-live-query-review"])
+        self.render()
+        text = (self.child / "SKILL.md").read_text()
+        self.assertIn('psql "${CSM_DB_URL}"', text)
+        self.assertNotIn("### Decisions for a human", text)
+        self.spec["runtime_checks"] = [{**pending[0], "decision": "declined", "decided_by": "repo owner", "decided_on": "2026-12-07"}]
+        errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
+        self.assertIn("reason: required", errors)
+        self.assertIn("postgres-sql / data_access is uncovered", errors)  # declined: the cell needs a written gap
 
     def test_a_cell_gap_can_be_marked_not_applicable(self):
         inventory = child_skill.discover(self.repo)

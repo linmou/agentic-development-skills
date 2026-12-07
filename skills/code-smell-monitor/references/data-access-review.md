@@ -45,6 +45,8 @@ Findings in test files (`__tests__`, `__mocks__`, `test-support`, `test(s)/`, `*
 - `static_risk` (default): the code can issue this query shape. It says nothing about executed queries, row counts or scans.
 - `observed`: a finding whose file, line and kind match a cited observation from an existing trace, query log, profiler export or query plan. Cite the source path in the report.
 
+Query cost inside SQL itself (functions, RLS policies, views) needs a live database. The catalog's `postgres-live-query-review` runtime tool is drafted as a pending `runtime_checks` decision for a human ([catalog.md](catalog.md#runtime-detectors)). Until someone approves it, report SQL data access as awaiting a decision, not as clean. Plans and statistics it produces can be cited as `observations`.
+
 Never write that a page load ran N full-table scans unless an observation shows it. Performance, load and regression testing belong to the testing system. This review only reads existing evidence.
 
 ## Coverage

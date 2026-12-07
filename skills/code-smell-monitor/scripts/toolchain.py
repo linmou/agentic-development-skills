@@ -70,6 +70,11 @@ def provision(tool: dict[str, Any]) -> dict[str, Any] | None:
     return nested if isinstance(nested, dict) else None
 
 
+def bundled(tool: dict[str, Any]) -> bool:
+    """A script shipped in the child's scripts/ folder: nothing to install, but its fixtures still run."""
+    return (tool.get("install") or {}).get("method") == "bundled"
+
+
 def _run(cmd: list[str], env: dict[str, str] | None = None, cwd: Path | None = None) -> dict[str, Any]:
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=cwd, timeout=1800)
@@ -140,7 +145,8 @@ def detector_for(tool: dict[str, Any]) -> dict[str, Any]:
     return {"id": tool["id"], "command": tool["run"], "format": tool.get("output", "csm"),
             "categories": tool["areas"], "options": tool.get("options") or {}, "rules": tool.get("rules"),
             "timeout": tool.get("timeout", 300),
-            "tool": {"id": tool["id"], "method": recipe.get("method"), "bin": recipe.get("bin"), "version": recipe.get("version")}}
+            "tool": {"id": tool["id"], "method": recipe.get("method") or (tool.get("install") or {}).get("method"),
+                     "bin": recipe.get("bin"), "version": recipe.get("version")}}
 
 
 def verify(child: Path, only: set[str] | None = None, tools_dir: Path | None = None) -> dict[str, Any]:
@@ -150,7 +156,7 @@ def verify(child: Path, only: set[str] | None = None, tools_dir: Path | None = N
     state = _state(tools_dir)
     errors: list[str] = []
     for tool in load_toolchain(child)["tools"]:
-        if (only and tool["id"] not in only) or not tool.get("run") or not provision(tool):
+        if (only and tool["id"] not in only) or not tool.get("run") or not (provision(tool) or bundled(tool)):
             continue
         fixtures = tool.get("fixtures") or {}
         checks: list[dict[str, Any]] = []
@@ -189,9 +195,9 @@ def status(child: Path, tools_dir: Path | None = None) -> dict[str, Any]:
         entry = state["tools"].get(tool["id"], {})
         installed = bool(recipe) and ld.tool_bin({"method": recipe.get("method"), "bin": recipe.get("bin")}, tools_dir) is not None
         rows.append({"id": tool["id"], "method": (tool.get("install") or {}).get("method"), "version": (recipe or {}).get("version"),
-                     "installed": installed if recipe else None,
+                     "installed": installed if recipe else (True if bundled(tool) else None),
                      "verified": (bool(entry.get("verified")) and entry.get("version") == (recipe or {}).get("version"))
-                     if recipe and tool.get("run") else None})
+                     if (recipe or bundled(tool)) and tool.get("run") else None})
     return {"tools": rows}
 
 
