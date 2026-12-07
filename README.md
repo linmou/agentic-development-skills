@@ -1,8 +1,8 @@
 # Agentic Development Skills
 
 Intent: store skills for agentic coding, research experiments, and skill development in one public repository, while exposing each skill as an independent directory.
-Updated: 2026-11-01
-Commit: 27b29a5 (base revision for the rubric-construction and persist-rubrics-context import)
+Updated: 2026-12-07
+Commit: 610f96d (base revision for the portable rubric reader guide update)
 
 ## Layout
 
@@ -34,6 +34,8 @@ Included skills:
 - `persist-rubrics-context`
 
 `persist-rubrics-context` calls `rubric-construction` to build rubric entries; install both directories together.
+
+After saving project memory, `persist-rubrics-context` maintains `.co-improvement/learnt/README.md` and a pointer from `AGENTS.md` or `CLAUDE.md`. The guide explains how another agent can read contexts, select rubrics, and interpret scores using repository files. Rubric counterexamples state their adjacent score and boundary reason; construction checks their consistency with the anchor rules.
 
 `auto-exp` requires `experiment-log-writer`; install both directories together. The dependency is declared in `auto-exp`'s `metadata.requires` and checked against `experiment-log-writer/contract.json`. The writer includes its versioned call contract and experiment log template. Both skills were imported from the local Codex skill collection with their workflow and UI metadata preserved. The `~/.codex/prompts/auto_exp.md` mention in `auto-exp` identifies a legacy invocation trigger; that prompt file is not a runtime dependency.
 

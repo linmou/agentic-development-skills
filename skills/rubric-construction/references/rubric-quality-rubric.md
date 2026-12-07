@@ -16,7 +16,7 @@ Mechanical (`scripts/validate_rubric_entry.py`):
 - G4 each counter item is a two-string list `[counter+, counter-]`
 
 Judgment:
-- G5 top, middle and bottom anchors have rules; counters target X±1 (P5, P7)
+- G5 top, middle and bottom anchors have rules; counters state their X±1 target and boundary reason (P5, P7). Re-score every example against all anchors: reject conflicting labels, including a counter that satisfies an anchor rule while claiming an intermediate score.
 - G6 no level rule relies on an unquantified qualifier (P4)
 
 ## Dimensions (scale: 1 fail · 2 weak · 3 meets)

@@ -18,6 +18,7 @@ description: >
 Turn human feedback into durable project memory:
 - **contexts** → `./.co-improvement/learnt/contexts/`
 - **rubrics** → `./.co-improvement/learnt/rubrics/` + `index.json`
+- **reader guide** → `./.co-improvement/learnt/README.md`, so saved memory can be interpreted without the authoring skills.
 
 Write engine with a stable call contract. No parent-skill dependency. Callers import one-way.
 
@@ -67,13 +68,14 @@ When uncertain: propose candidate → `append | merge | skip | defer`.
 7. Evaluate with `references/context-persistence-rubric.md` or `references/rubric-persistence-rubric.md`.
 8. Propose `append | merge | skip`.
 9. Apply `decision_mode` with fail-closed rules.
-10. On decided append/merge: bootstrap if needed; write via `references/memory-protocol.md`; validate; repair or error if invalid.
+10. On decided append/merge: bootstrap if needed; write via `references/memory-protocol.md`; validate; repair or error if invalid. After a successful context or rubric write, save the reader guide and link it from `AGENTS.md` or `CLAUDE.md` using the protocol's project-memory discovery step.
 11. Project Response (`version: 4`); optional `learning_log_path` append.
 12. Stop.
 
 ## Progressive Disclosure
 - `references/call-contract.md` — Request/Response v4 + write fill paths
 - `references/memory-protocol.md` — storage execution
+- `assets/learnt-README.md` — portable reader guide to save with project memory after a successful write
 - `references/context-persistence-rubric.md`
 - `references/rubric-persistence-rubric.md`
 - Rubric construction (entry schema, principles, quality check): skill `rubric-construction`

@@ -29,17 +29,17 @@ Rules are written for anchors 5 / 3 / 1; levels 4 / 2 are implied and pinned by 
   - score_5_support_examples:
     - <support example that matches score_5_rule>
   - score_5_counter_examples:
-    - ["N/A for score 5 upper neighbor (+)", "<counter- should be scored as 4 (-)>"]
+    - ["N/A: no score above maximum 5", "Lower adjacent score: 4. <example; change from score-5 support and reason it remains above score 3>"]
   - score_3_rule: <explicit partial condition>
   - score_3_support_examples:
     - <support example that matches score_3_rule>
   - score_3_counter_examples:
-    - ["<counter+ should be scored as 4 (+)>", "<counter- should be scored as 2 (-)>"]
+    - ["Higher adjacent score: 4. <example; change from score-3 support and reason it falls short of score 5>", "Lower adjacent score: 2. <example; change from score-3 support and reason it remains above score 1>"]
   - score_1_rule: <explicit poor/missing condition>
   - score_1_support_examples:
     - <support example that matches score_1_rule>
   - score_1_counter_examples:
-    - ["<counter+ should be scored as 2 (+)>", "N/A for score 1 lower neighbor (-)"]
+    - ["Higher adjacent score: 2. <example; change from score-1 support and reason it falls short of score 3>", "N/A: no score below minimum 1"]
   - fail_fast: <optional hard fail condition>
 
 - dependencies:
@@ -69,21 +69,21 @@ Use this JSON shape for the Response `entry` and for any caller that stores entr
             "<support example that matches score_5_rule>"
         ],
         "score_5_counter_examples": [
-            ["N/A for score 5 upper neighbor (+)", "<counter- should be scored as 4 (-)>"]
+            ["N/A: no score above maximum 5", "Lower adjacent score: 4. <example; change from score-5 support and reason it remains above score 3>"]
         ],
         "score_3_rule": "<explicit partial condition>",
         "score_3_support_examples": [
             "<support example that matches score_3_rule>"
         ],
         "score_3_counter_examples": [
-            ["<counter+ should be scored as 4 (+)>", "<counter- should be scored as 2 (-)>"]
+            ["Higher adjacent score: 4. <example; change from score-3 support and reason it falls short of score 5>", "Lower adjacent score: 2. <example; change from score-3 support and reason it remains above score 1>"]
         ],
         "score_1_rule": "<explicit poor/missing condition>",
         "score_1_support_examples": [
             "<support example that matches score_1_rule>"
         ],
         "score_1_counter_examples": [
-            ["<counter+ should be scored as 2 (+)>", "N/A for score 1 lower neighbor (-)"]
+            ["Higher adjacent score: 2. <example; change from score-1 support and reason it falls short of score 3>", "N/A: no score below minimum 1"]
         ],
         "fail_fast": "<optional hard fail condition>"
     },
@@ -105,13 +105,15 @@ Use this JSON shape for the Response `entry` and for any caller that stores entr
 - Use valid JSON only (no comments, no trailing commas).
 - Use 4-space indentation.
 - `score_X_support_examples` must be a list.
-- `score_X_counter_examples` must be a list of pairs: `[[counter+, counter-], ...]`.
-- Each counter pair should contrast one main feature and stay adjacent-level (`X+1` / `X-1`).
-- Shape is checked by `scripts/validate_rubric_entry.py`.
+- `score_X_counter_examples` must be a list of two-string pairs: `[[higher_example, lower_example], ...]`. These positions are also called `counter+` and `counter-`.
+- The first item scores `X+1`; the second scores `X-1`. For anchor 3 these are 4 and 2. At anchor 5 the first item is N/A; at anchor 1 the second is N/A.
+- Each non-N/A item states its target score in words, gives the example, and explains the one-feature change from an identified anchor support example and the boundary with the next anchor (P7).
+- Check all examples against all anchor rules: identical cases must have identical scores, and a counter cannot meet a different anchor's rule while claiming an intermediate score.
+- Shape is checked by `scripts/validate_rubric_entry.py`; scoring consistency requires the construction judgment check.
 
 ## Transformed Examples (from `references/rubric.md`)
 
-Note: JSON template is source-of-truth for storage. Markdown examples are for readability only.
+Note: JSON template is source-of-truth for storage. The older Markdown examples below illustrate content; when reusing them, expand sign-only labels and verify all scores using P7 before returning an entry.
 
 ### Example 1 — Task Decomposition
 ```md

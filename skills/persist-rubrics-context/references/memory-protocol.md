@@ -8,6 +8,7 @@ Purpose: define where project memory lives, how it is written, how memory is ret
 - Rubric root: `./.co-improvement/learnt/rubrics/`
 - Rubric index: `./.co-improvement/learnt/rubrics/index.json`
 - Rubric entries: `./.co-improvement/learnt/rubrics/<domain>/<rubric-id>.json`
+- Reader guide: `./.co-improvement/learnt/README.md` (from `assets/learnt-README.md`)
 - Rubric quality evaluation (proposal only): `references/rubric-persistence-rubric.md`
 - Context quality evaluation (proposal only): `references/context-persistence-rubric.md`
 - Human decision authority for `append | merge | skip`: `persist-rubrics-context` procedure (not these rubrics)
@@ -56,7 +57,7 @@ Precondition: a Learning Log row with `status=decided` and human decision `appen
 ### Write
 Precondition: Learning Log `status=decided` with human decision `append | merge | skip` from `persist-rubrics-context`. Decision authority is not here.
 
-1. Take the rubric entry from the `rubric-construction` Response (schema owned there).
+1. Take the rubric entry from the `rubric-construction` Response (schema owned there). Its counterexamples must state the adjacent score and explain the boundary in words. If an example conflicts with an anchor rule or assigns the same case different scores, return it to construction for repair before storage; passing the JSON validator alone does not establish scoring consistency.
 2. Judge persistence with `rubric-persistence-rubric.md`; do not override the human decision.
 3. Execute the human decision in one change set:
    - `append`:
@@ -99,8 +100,19 @@ For each run:
 1. Accept Request (defaults apply for omitted optional fields).
 2. Propose candidates; apply `decision_mode` (interactive / predecided / propose_only).
 3. Execute decided `append | merge` writes in this protocol; `skip` / pending write nothing.
-4. Emit Response JSON per call-contract (project with `output_profile` / `include`).
+4. After successful context or rubric writes, complete project-memory discovery below, then emit Response JSON per call-contract (project with `output_profile` / `include`).
 5. `learning_log_row` in the Response is produced by this skill; durable multi-call session logs are the caller’s problem unless `learning_log_path` was set.
+
+### Project-memory discovery (after a successful write)
+
+Ensure future agents can find and interpret the saved memory using only repository files:
+
+1. Save `assets/learnt-README.md` as `.co-improvement/learnt/README.md`. If a guide already exists, merge missing or outdated format guidance while preserving project-specific content. Leave equivalent guidance unchanged; keep the saved guide self-contained with repository-relative paths.
+2. Check `AGENTS.md` and `CLAUDE.md` at `project_root` for a pointer to the guide. A reference only to the folder or one of its children does not yet explain how to read the memory: extend that reference to direct readers to `README.md` first. If neither file mentions memory, add the pointer to existing `AGENTS.md`, else existing `CLAUDE.md`, else create a minimal `AGENTS.md`. One applicable pointer is sufficient.
+3. Use a line such as: "Before related work, read `.co-improvement/learnt/README.md` for how to load and interpret saved contexts and applicable rubrics." Preserve existing content; keep format explanations in the guide and project facts and criteria in their JSON files.
+4. Verify the guide exists, the instruction pointer resolves to it, and it explains retrieval, fields, score anchors and counterexample ordering. Include guide and instruction-file changes in Response `writes` and `learning_log_row.paths_touched`. If either update fails, return `status=error` with the failure and the writes already completed.
+
+This step runs only after a successful decided `append` or `merge`, not for proposals, skipped candidates, deferred decisions, or failed memory writes.
 
 ## Validation Checklist (Before Write)
 - Context files are valid JSON and include required keys.
@@ -110,6 +122,7 @@ For each run:
 - `index.json` contains no `version` key.
 - `index.json` contains no `supersedes` key.
 - Rubric file passes `rubric-construction` gates G1–G4 (`validate_rubric_entry.py`, run by the validator) and its `id` matches the index row.
+- Rubric construction's judgment check confirms that rules and examples assign consistent scores; this is separate from structural validation.
 
 ## Context Entry JSON Minimal Template
 ```json
