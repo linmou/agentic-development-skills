@@ -43,6 +43,13 @@ def build_repo(root: Path) -> Path:
     return repo
 
 
+def cover_with_gaps(spec: dict, repo: Path) -> None:
+    """Record a gap for every package, part and area the spec's toolchain leaves uncovered."""
+    rows = child_skill.coverage_matrix(spec, child_skill.discover(repo))
+    spec["gaps"] += [{"area": row["area"], "package": row["package"], "part": row["part"],
+                      "reason": f"No tool selected for {row['part']} in this test."} for row in rows if not row["tools"] and not row["gap"]]
+
+
 def full_spec(repo: Path) -> dict:
     spec = child_skill.draft_spec(child_skill.discover(repo))
     spec["packages"] = [pkg for pkg in spec["packages"] if pkg["root"] in (".", "web")]
@@ -63,8 +70,12 @@ def full_spec(repo: Path) -> dict:
     spec["data_access"] = {"query_apis": [{"name": "db", "call": "db.from(table).select()", "bounds": ["limit"],
                                            "sources": ["web/src/services/db.ts"]}],
                            "entrypoints": [{"name": "Home", "paths": ["web/src/pages/Home.tsx"]}]}
-    spec["gaps"] = [{"area": "stack tools:go",
-                     "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage."}]
+    roots = {package["root"] for package in spec["packages"]}
+    spec["toolchain"] = [entry for entry in spec["toolchain"] if entry["package"] in roots]
+    spec["gaps"] = [{**gap, "reason": f"No catalog tool covers {gap['area']} for {gap['part']} in this demo."}
+                    for gap in spec["gaps"] if gap["package"] in roots]
+    spec["gaps"].append({"area": "stack tools:go",
+                         "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage."})
     spec["unknowns"] = []
     return spec
 
@@ -105,7 +116,8 @@ class ChildSkillTests(unittest.TestCase):
         self.assertIn("docs/adr", inventory["decision_dir_candidates"])
         draft = child_skill.draft_spec(inventory)
         self.assertEqual([item["root"] for item in draft["packages"]], [".", "tools", "web"])
-        self.assertEqual(draft["gaps"], [])
+        self.assertTrue(draft["gaps"])
+        self.assertTrue(all(gap["reason"].startswith("TODO") and gap["package"] and gap["part"] for gap in draft["gaps"]))
         candidates = [gap["area"] for gap in child_skill.gap_candidates(inventory)]
         self.assertIn("stack tools:go", candidates)
 
@@ -307,7 +319,7 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual(child_skill.stale(self.repo, self.child)["modified_copies"], [])
         newer = Path(self.tmp.name) / "newer_tool_matrix.md"
         newer.write_text("updated upstream guide\n")
-        sources = dict(child_skill.copied_sources(), **{"references/tool_matrix.md": newer})
+        sources = dict(child_skill.copied_sources(self.spec), **{"references/tool_matrix.md": newer})
         with mock.patch.object(child_skill, "copied_sources", return_value=sources):
             update = child_skill.stale(self.repo, self.child)["update_available"]
             self.assertEqual((update["available"], update["files"]), (True, ["references/tool_matrix.md"]))
@@ -336,6 +348,7 @@ class ChildSkillTests(unittest.TestCase):
         self.spec["data_access"]["query_apis"].append({"name": "raw", "call": "cursor.execute(sql)", "sources": ["src/demo/api.py"]})
         self.spec["data_access"]["entrypoints"].append({"name": "api", "paths": ["src/demo/api.py"]})
         self.spec["gaps"] = []
+        self.spec.pop("toolchain")  # legacy spec: free-text gaps only, no per-area coverage table
         result = self.render()
         self.assertEqual(result["status"], "ok")
         warnings_text = "\n".join(result["warnings"])
@@ -422,7 +435,7 @@ class ChildSkillTests(unittest.TestCase):
 
     def test_child_leaves_no_bytecode_and_ignores_caches(self):
         self.render()
-        self.assertEqual((self.child / ".gitignore").read_text(), "__pycache__/\n")
+        self.assertEqual((self.child / ".gitignore").read_text(), "__pycache__/\n.tools/\n")
         subprocess.run([sys.executable, str(self.child / "scripts/code_smell_monitor.py"), "--repo", ".", "--scope",
                         "src/demo", "--install", "never", "--out", ".code-smell-monitor/x"], cwd=self.repo, capture_output=True)
         subprocess.run([sys.executable, str(self.child / "scripts/monitor_freshness.py"), "--repo", ".", "--child",
@@ -437,8 +450,12 @@ class ChildSkillTests(unittest.TestCase):
         write(self.repo / "scripts/deploy.py", "print('deploy')\n")
         self.spec["data_access"]["query_apis"][0]["descriptor"] = {"entry": {"methods": ["from"]}, "read": ["select"]}
         self.spec["data_access"]["entrypoints"].append({"name": "sync", "paths": ["web/scripts/sync.py"]})
+        uncovered = self.render()
+        self.assertEqual(uncovered["status"], "error")
+        self.assertTrue(any(error.startswith("coverage: web / python / ") for error in uncovered["errors"]), uncovered)
+        cover_with_gaps(self.spec, self.repo)
         result = self.render()
-        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["status"], "ok", result)
         self.assertTrue(any("data access in web (python)" in w for w in result["warnings"]))
         self.assertTrue(any("data access entrypoint sync" in w for w in result["warnings"]))
         text = (self.child / "SKILL.md").read_text()
@@ -455,6 +472,8 @@ class ChildSkillTests(unittest.TestCase):
     def without_root_package(self):
         (self.repo / "pyproject.toml").unlink()
         self.spec["packages"] = [package for package in self.spec["packages"] if package["root"] != "."]
+        self.spec["toolchain"] = [entry for entry in self.spec["toolchain"] if entry["package"] != "."]
+        self.spec["gaps"] = [gap for gap in self.spec["gaps"] if gap.get("package") != "."]
         self.spec["analyzers"] = [item for item in self.spec["analyzers"] if item["config"] != "pyproject.toml"]
 
     def test_discover_cli_emits_gap_candidates_and_extension_counts(self):
@@ -469,7 +488,7 @@ class ChildSkillTests(unittest.TestCase):
         self.assertIn(".ts", payload["extension_counts"])
         areas = {item["area"] for item in payload["gap_candidates"]}
         self.assertTrue({"stack tools:go", "skill folders", "typescript outside package roots"} <= areas, areas)
-        self.spec["gaps"] = []
+        self.spec["gaps"] = [gap for gap in self.spec["gaps"] if gap.get("package")]  # keep per-area coverage gaps
         result = self.render()
         warn_text = "\n".join(result["warnings"])
         for area in ("stack tools:go", "package admin", "skill folders", "typescript outside package roots"):
@@ -690,8 +709,9 @@ class ChildSkillTests(unittest.TestCase):
         write(detectors / "detector.py", toy.DETECTOR + "\n# changed\n")
         self.assertEqual(child_skill.stale(self.repo, self.child)["affected_blocks"], ["detectors"])
         self.spec["detectors"] = []
-        result = self.render()
-        self.assertEqual(result["removed"], ["detectors/root.json"])
+        self.render()
+        remaining = [item["id"] for item in json.loads((detectors / "root.json").read_text())["detectors"]]
+        self.assertNotIn(toy.detector()["id"], remaining)  # catalog tools selected for "." stay in the manifest
         self.assertTrue((detectors / "detector.py").is_file())
 
     def test_query_api_descriptors_enable_shared_data_access_detector(self):
@@ -702,7 +722,7 @@ class ChildSkillTests(unittest.TestCase):
                                                      "source": "web/traces/home.json", "summary": "trace shows full read"}]
         self.assertEqual(self.render()["status"], "ok")
         detectors = self.child / "detectors"
-        self.assertEqual(sorted(path.name for path in detectors.iterdir()), ["web.json", "web.query-apis.json"])
+        self.assertTrue({"web.json", "web.query-apis.json"} <= {path.name for path in detectors.iterdir()})
         self.spec["data_access"]["query_apis"][0]["packages"] = ["."]
         self.assertEqual(self.render()["removed"], ["detectors/web.json", "detectors/web.query-apis.json"])
         self.spec["data_access"]["query_apis"][0]["packages"] = ["web"]
@@ -726,6 +746,67 @@ class ChildSkillTests(unittest.TestCase):
         errors = "\n".join(child_skill.validate_spec(bad, self.repo))
         self.assertIn("methods or functions required", errors)
         self.assertIn("missing.json does not exist", errors)
+
+    def test_every_package_part_and_area_needs_a_tool_or_a_gap(self):
+        inventory = child_skill.discover(self.repo)
+        self.assertEqual(child_skill.validate_spec(self.spec, self.repo, inventory), [])
+        gap = next(item for item in self.spec["gaps"] if item.get("part") == "react" or item.get("package") == "web")
+        self.spec["gaps"].remove(gap)
+        errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
+        self.assertIn(f"coverage: {gap['package']} / {gap['part']} / {gap['area']} is uncovered", errors)
+        self.spec["gaps"].append(gap)
+        entry = next(item for item in self.spec["toolchain"] if item["package"] == "web")
+        self.spec["toolchain"].remove(entry)
+        errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
+        self.assertIn("is uncovered: select one of", errors)
+        self.assertIn(entry["tool"], errors)
+
+    def test_local_tools_need_repository_policy_and_runtime_tools_need_approval(self):
+        inventory = child_skill.discover(self.repo)
+        write(self.repo / "tools/lint/fixtures/bad.go", "package main\n")
+        write(self.repo / "tools/lint/fixtures/good.go", "package main\n")
+        tool = {"id": "go-house-lint", "areas": ["static_safety"], "mode": "static", "maturity": "experimental",
+                "applies_to": {"languages_any": ["go"]}, "install": {"method": "system", "bin": "golint-house"},
+                "run": ["{bin}", "{scope_paths}"], "output": "sarif",
+                "fixtures": {"positive": ["tools/lint/fixtures/bad.go"], "negative": ["tools/lint/fixtures/good.go"]}}
+        self.spec["local_tools"] = [tool]
+        errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
+        self.assertIn("local_tools[0].policy: statement and sources", errors)
+        tool["policy"] = {"statement": "AGENTS.md allows repository lint tools", "sources": ["AGENTS.md", "docs/missing.md"]}
+        errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
+        self.assertIn("docs/missing.md does not exist", errors)
+        tool["policy"]["sources"] = ["AGENTS.md"]
+        self.assertEqual(child_skill.validate_spec(self.spec, self.repo, inventory), [])
+        self.spec["local_tools"].append({**tool, "id": "lizard"})
+        self.assertIn("lizard is a catalog tool", "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory)))
+        runtime = {**tool, "id": "query-counter", "mode": "runtime", "areas": ["data_access"],
+                   "applies_to": {"languages_any": ["python"]}}
+        self.spec["local_tools"] = [tool, runtime]
+        self.spec["toolchain"].append({"tool": "query-counter", "package": "."})
+        errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
+        self.assertIn("runtime tool query-counter cannot run in scope commands", errors)
+        self.spec["toolchain"].pop()
+        self.spec["runtime_checks"] = [{"tool": "query-counter", "package": "."}]
+        errors = "\n".join(child_skill.validate_spec(self.spec, self.repo, inventory))
+        self.assertIn("runtime_checks[0]", errors)
+        self.assertIn("approved_by", errors)
+        self.spec["runtime_checks"] = [{"tool": "query-counter", "package": ".", "approved_by": "user in chat 2026-12-07",
+                                        "edits": ["pyproject.toml"]}]
+        self.assertEqual(child_skill.validate_spec(self.spec, self.repo, inventory), [])
+
+    def test_a_block_added_by_a_newer_generator_is_inserted_in_document_order(self):
+        self.assertEqual(self.render()["status"], "ok")
+        skill = self.child / "SKILL.md"
+        text = skill.read_text()
+        begin, end = "<!-- csm:begin managed=toolchain -->", "<!-- csm:end managed=toolchain -->"
+        older = text[:text.index(begin)] + text[text.index(end) + len(end):]
+        skill.write_text(older)
+        self.render()
+        text = skill.read_text()
+        later = [f"<!-- csm:begin managed={name} -->" for name in child_skill.BLOCKS[child_skill.BLOCKS.index("toolchain") + 1:]]
+        following = min(text.index(marker) for marker in later if marker in text)
+        self.assertLess(text.index(begin), following)
+        self.assertGreater(text.index(begin), text.index("<!-- csm:begin managed=packages -->"))
 
     def test_polyglot_go_child_stack_selective_copies_and_sarif_detectors(self):
         go_repo = Path(self.tmp.name) / "go-orders"
@@ -786,17 +867,34 @@ class ChildSkillTests(unittest.TestCase):
              "command": [sys.executable, "{manifest_dir}/go_loop_query.py", "{scope_paths}"],
              "fixtures": {"positive": [f"{child_rel}/fixtures/pos"], "negative": [f"{child_rel}/fixtures/neg"]}},
         ]
-        spec["gaps"] = []
+        spec["gaps"] = [{**gap, "reason": f"No catalog tool covers {gap['area']} for Go in this repository."}
+                        for gap in spec["gaps"] if gap["area"] not in ("static_safety", "dead_code", "data_access")]
         spec["unknowns"] = []
+        self.assertEqual(sorted(entry["tool"] for entry in spec["toolchain"]), ["gitleaks", "jscpd", "lizard"])
 
         rendered = child_skill.render(spec, go_repo, child_path, set())
         self.assertEqual(rendered["status"], "ok", rendered)
         self.assertEqual(rendered["warnings"], [])
 
         copied_scripts = sorted(p.name for p in (child_path / "scripts").iterdir())
-        self.assertEqual(copied_scripts, ["code_smell_monitor.py", "local_detectors.py", "monitor_freshness.py"])
+        self.assertEqual(copied_scripts, ["code_smell_monitor.py", "frameworks.py", "local_detectors.py",
+                                          "monitor_freshness.py", "toolchain.py"])
         copied_refs = sorted(p.name for p in (child_path / "references").iterdir())
         self.assertEqual(copied_refs, ["agent-interpretation.md", "data-access-review.md", "review-workflow.md", "tool_matrix.md"])
+        self.assertTrue((child_path / "catalog/catalog.json").is_file())
+        self.assertTrue((child_path / "catalog/fixtures/lizard/positive").is_dir())
+        self.assertFalse((child_path / "catalog/fixtures/squawk").exists())  # only selected tools' fixtures
+        toolchain = json.loads((child_path / "toolchain.json").read_text())
+        self.assertEqual([tool["id"] for tool in toolchain["tools"]], ["gitleaks", "jscpd", "lizard"])
+        self.assertEqual(toolchain["tools"][2]["fixtures"]["positive"], ["catalog/fixtures/lizard/positive"])
+        manifest = json.loads((child_path / "detectors/root.json").read_text())
+        self.assertEqual(manifest["parts_order"], [])
+        catalog_detectors = {item["id"]: item for item in manifest["detectors"] if item.get("catalog")}
+        self.assertEqual(sorted(catalog_detectors), ["jscpd", "lizard"])
+        self.assertEqual(catalog_detectors["lizard"]["parts"], ["go"])
+        skill_text = (child_path / "SKILL.md").read_text()
+        self.assertIn("## Toolchain and coverage", skill_text)
+        self.assertIn("scripts/toolchain.py install", skill_text)
 
         py_only_copies = set(child_skill.copied_sources({"packages": [{"root": ".", "stacks": ["python"]}]}) )
         self.assertFalse(any(name.endswith(".cjs") for name in py_only_copies))
@@ -808,14 +906,14 @@ class ChildSkillTests(unittest.TestCase):
         validation = child_skill.validate_child(go_repo, child_path, run_fixtures=True)
         self.assertTrue(validation["valid"], validation)
         self.assertEqual(len(validation["fixture_checks"]), 2)
+        self.assertTrue(any("not installed" in warning for warning in validation["warnings"]), validation["warnings"])
         stale_report = child_skill.stale(go_repo, child_path)
         self.assertEqual(stale_report["status"], "fresh", stale_report)
         self.assertFalse(stale_report["update_available"]["available"], stale_report["update_available"])
 
+        # Uninstalled catalog tools are unavailable, so the review is incomplete rather than falsely clean.
         bin_dir = Path(self.tmp.name) / "go-bins"
         bin_dir.mkdir()
-        write(bin_dir / "lizard", "#!/bin/sh\nexit 0\n")
-        write(bin_dir / "jscpd", "#!/bin/sh\nexit 0\n")
         write(bin_dir / "gitleaks", "#!/bin/sh\nexit 0\n")
         write(bin_dir / "golangci-lint",
               "#!/bin/sh\n"
@@ -823,20 +921,36 @@ class ChildSkillTests(unittest.TestCase):
               "  case \"$arg\" in --output.sarif.path=*) out=\"${arg#*=}\";; esac\n"
               "done\n"
               "printf '{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"golangci-lint\"}},\"results\":[]}]}' > \"$out\"\n")
-        for tool in ("lizard", "jscpd", "gitleaks", "golangci-lint"):
+        for tool in ("gitleaks", "golangci-lint"):
             (bin_dir / tool).chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
-        run_res = subprocess.run(
-            [sys.executable, f"{child_rel}/scripts/code_smell_monitor.py", "--repo", ".", "--scope", "internal/store",
-             "--install", "never", "--local-detectors", f"{child_rel}/detectors/root.json",
-             "--out", ".code-smell-monitor/go-store", "--child-skill", child_rel],
-            cwd=go_repo, env=env, capture_output=True, text=True, check=True,
-        )
+        command = [sys.executable, f"{child_rel}/scripts/code_smell_monitor.py", "--repo", ".", "--scope", "internal/store",
+                   "--install", "never", "--local-detectors", f"{child_rel}/detectors/root.json",
+                   "--out", ".code-smell-monitor/go-store", "--child-skill", child_rel]
+        subprocess.run(command, cwd=go_repo, env=env, capture_output=True, text=True, check=True)
+        summary = json.loads((go_repo / ".code-smell-monitor/go-store/summary.json").read_text())
+        self.assertFalse(summary["coverage"]["complete"])
+        self.assertEqual(summary["coverage"]["categories"]["complexity"], "unavailable")
+
+        # Installed and verified tools (simulated in .tools/) count as coverage.
+        tools_dir = child_path / ".tools"
+        write(tools_dir / "py/bin/lizard", "#!/bin/sh\nexit 0\n")
+        write(tools_dir / "npm/node_modules/.bin/jscpd",
+              "#!/bin/sh\nout=''\nwhile [ $# -gt 0 ]; do\n"
+              "  if [ \"$1\" = \"--output\" ]; then out=\"$2\"; shift 2; else shift; fi\ndone\n"
+              "printf '{\"duplicates\":[],\"statistics\":{\"total\":{\"sources\":1}}}' > \"$out/jscpd-report.json\"\n")
+        for tool in ("py/bin/lizard", "npm/node_modules/.bin/jscpd"):
+            (tools_dir / tool).chmod(0o755)
+        write(tools_dir / "state.json", json.dumps({"schema": "csm-toolstate/1", "tools": {
+            "lizard": {"version": "1.26.1", "verified": True}, "jscpd": {"version": "5.4.3", "verified": True}}}))
+        run_res = subprocess.run(command, cwd=go_repo, env=env, capture_output=True, text=True, check=True)
         self.assertEqual(run_res.returncode, 0)
         summary = json.loads((go_repo / ".code-smell-monitor/go-store/summary.json").read_text())
         self.assertTrue(summary["coverage"]["complete"], summary["coverage"])
         self.assertEqual(summary["coverage"]["categories"]["data_access"], "covered")
         self.assertEqual(summary["coverage"]["categories"]["static_safety"], "covered")
+        self.assertEqual(summary["coverage"]["categories"]["complexity"], "covered")
+        self.assertEqual(summary["coverage"]["categories"]["duplication"], "covered")
         report_md = (go_repo / ".code-smell-monitor/go-store/code_smell_report.md").read_text()
         self.assertIn("go-loop-query", report_md)
 

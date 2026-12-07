@@ -7,3 +7,6 @@ __pycache__/
 
 # Ignore local benchmark environments and evaluation run records.
 /evals/
+
+# Catalog tools installed by scripts/toolchain.py
+.tools/

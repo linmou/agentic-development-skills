@@ -51,6 +51,8 @@ Never write that a page load ran N full-table scans unless an observation shows 
 
 Missing TypeScript → `unavailable`. Parse errors or a file limit → `partial`. A descriptor that matches no call in the package → `partial`, listed in `omissions.unmatched_apis`. Non-test source the detector cannot read inside the scope → `partial`, counted in `omissions.unanalyzed_languages`. That covers other languages (Python, Go, Ruby, Java, …) and component formats (`.vue`, `.svelte`, `.astro`); `.pyi` stubs, shell helper scripts (`.sh`, `.bash`, `.zsh`, `.ps1`) and skill folders inside the scope are skipped because this detector reads plain JS/TS ASTs only. A failed or invalid descriptor → `failed`. Each makes the `data_access` category incomplete. Dynamic dispatch, wrappers outside the descriptors and unresolved imports hide reads; list them as gaps rather than reporting a clean scope.
 
+In the catalog this detector is the tool `data-access-descriptors`. A package with a descriptor selects it automatically, so its coverage cells are filled. For libraries the descriptors cannot follow, the catalog may offer a starter SARIF rule set: `ast-grep-firestore` flags Firestore reads inside loops and collection reads without `.limit(`. Starter rules are advisory; extend them for the repository's own wrappers ([catalog.md](catalog.md)).
+
 For a pattern the JS/TS descriptors cannot express—or for **any non-JS/TS language** (Go, Python, Rust, Java, Ruby, C#, …)—author declarative [`ast-grep`](https://github.com/ast-grep/ast-grep) YAML rules (or `opengrep` rules / custom AST scripts) under the child skill's `detectors/` with `"format": "sarif"` and positive/negative fixtures under `fixtures/`:
 
 ```json

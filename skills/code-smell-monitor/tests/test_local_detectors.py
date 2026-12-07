@@ -117,7 +117,7 @@ class LocalDetectorTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(summary["child_skill"], ".agents/skills/repo-code-smell-monitor")
         self.assertEqual(summary["local_detectors"], [{"name": "local:unbounded", "status": "findings",
-                                                       "categories": ["data_access"], "findings": 1,
+                                                       "categories": ["data_access"], "advisory": False, "findings": 1,
                                                        "raw": "raw/local_unbounded.json"}])
         self.assertEqual(summary["coverage"]["categories"]["data_access"], "covered")
         self.assertIn("unbounded_read", (out / "code_smell_report.md").read_text())

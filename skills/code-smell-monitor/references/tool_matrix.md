@@ -4,13 +4,13 @@ Intent: Map smell requirements to common deterministic tools so the monitor stay
 
 ## Complexity
 
-- Universal baseline (20+ languages: Go, Rust, Java, Kotlin, C/C++, C#, Ruby, PHP, Swift, Scala, …): `lizard` for cyclomatic complexity, function length and parameter counts.
+- Catalog `lizard` (Go, Rust, Java, Kotlin, C/C++, C#, Ruby, PHP, Swift, Scala, and TypeScript in Deno edge functions): cyclomatic complexity, function length and parameter counts.
 - Python: `radon cc` for cyclomatic complexity, `radon mi` for maintainability index, `ruff` rule families for long/complex functions when configured.
 - JavaScript/TypeScript: `eslint` with project rules when available. Without project config, treat complexity output as incomplete rather than inventing metrics.
 
 ## Duplication
 
-- Universal baseline (150+ languages): `jscpd` for exact and near-duplicate blocks.
+- `jscpd`: builtin for JS/TS; catalog `jscpd` for other languages including SQL. It skips files below its minimum token count and then reports partial coverage.
 - Semantic duplication is a review prompt only. Use repeated tool findings, file names, and recurring function names as evidence.
 
 ## Dead or Unused Code

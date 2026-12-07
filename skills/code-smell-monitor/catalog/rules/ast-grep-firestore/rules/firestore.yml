@@ -1,0 +1,101 @@
+id: firestore-read-in-loop-typescript
+language: TypeScript
+severity: warning
+message: Firestore read inside a loop or per-item callback (possible N+1). Batch with getAll() or an `in` query.
+rule:
+  pattern: $Q.get()
+  inside:
+    stopBy: end
+    any:
+      - kind: for_statement
+      - kind: for_in_statement
+      - kind: while_statement
+      - kind: do_statement
+      - pattern: $A.forEach($$$)
+      - pattern: $A.map($$$)
+constraints:
+  Q:
+    regex: (collection|collectionGroup|doc|where|orderBy)\(
+---
+id: firestore-read-in-loop-tsx
+language: Tsx
+severity: warning
+message: Firestore read inside a loop or per-item callback (possible N+1). Batch with getAll() or an `in` query.
+rule:
+  pattern: $Q.get()
+  inside:
+    stopBy: end
+    any:
+      - kind: for_statement
+      - kind: for_in_statement
+      - kind: while_statement
+      - kind: do_statement
+      - pattern: $A.forEach($$$)
+      - pattern: $A.map($$$)
+constraints:
+  Q:
+    regex: (collection|collectionGroup|doc|where|orderBy)\(
+---
+id: firestore-read-in-loop-javascript
+language: JavaScript
+severity: warning
+message: Firestore read inside a loop or per-item callback (possible N+1). Batch with getAll() or an `in` query.
+rule:
+  pattern: $Q.get()
+  inside:
+    stopBy: end
+    any:
+      - kind: for_statement
+      - kind: for_in_statement
+      - kind: while_statement
+      - kind: do_statement
+      - pattern: $A.forEach($$$)
+      - pattern: $A.map($$$)
+constraints:
+  Q:
+    regex: (collection|collectionGroup|doc|where|orderBy)\(
+---
+id: firestore-unbounded-collection-read-typescript
+language: TypeScript
+severity: warning
+message: Firestore collection query read without limit(); the result grows with the collection.
+rule:
+  pattern: $Q.get()
+constraints:
+  Q:
+    all:
+      - regex: \.(collection|collectionGroup)\(
+      - not:
+          regex: \.(limit|limitToLast)\(
+      - not:
+          regex: \.doc\([^()]*\)$
+---
+id: firestore-unbounded-collection-read-tsx
+language: Tsx
+severity: warning
+message: Firestore collection query read without limit(); the result grows with the collection.
+rule:
+  pattern: $Q.get()
+constraints:
+  Q:
+    all:
+      - regex: \.(collection|collectionGroup)\(
+      - not:
+          regex: \.(limit|limitToLast)\(
+      - not:
+          regex: \.doc\([^()]*\)$
+---
+id: firestore-unbounded-collection-read-javascript
+language: JavaScript
+severity: warning
+message: Firestore collection query read without limit(); the result grows with the collection.
+rule:
+  pattern: $Q.get()
+constraints:
+  Q:
+    all:
+      - regex: \.(collection|collectionGroup)\(
+      - not:
+          regex: \.(limit|limitToLast)\(
+      - not:
+          regex: \.doc\([^()]*\)$

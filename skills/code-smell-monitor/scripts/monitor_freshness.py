@@ -23,6 +23,12 @@ from pathlib import Path
 from typing import Any
 
 sys.dont_write_bytecode = True  # never leave __pycache__ inside a child skill
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import frameworks as _frameworks  # copied next to this file in every child
+    _CATALOG: dict[str, Any] | None = _frameworks.load_catalog()
+except (ImportError, OSError, ValueError):  # a child rendered before the detector catalog existed
+    _frameworks, _CATALOG = None, None
 
 SCHEMA = "csm-child/1"
 INVENTORY_SCHEMA = "csm-inventory/1"
@@ -330,6 +336,7 @@ def discover(repo: Path, extra_skill_folders: tuple[str, ...] = ()) -> dict[str,
         stacks = {kind for name in manifests for kind in [manifest_kind(name)] if kind}
         counts: dict[str, int] = {}
         test_counts: dict[str, int] = {}
+        prod_files: list[str] = []
         for item in files:
             suffix = Path(item).suffix
             if suffix in TYPE_STUB_EXTENSIONS or suffix in AUXILIARY_SCRIPT_EXTENSIONS:
@@ -341,6 +348,7 @@ def discover(repo: Path, extra_skill_folders: tuple[str, ...] = ()) -> dict[str,
                     test_counts[kind] = test_counts.get(kind, 0) + 1
                 else:
                     counts[kind] = counts.get(kind, 0) + 1
+                    prod_files.append(rel_in_pkg)
         stacks |= {kind for kind, count in counts.items() if kind != "sql" and count}
         if (base / "tsconfig.json").is_file():
             stacks.add("typescript")
@@ -360,6 +368,9 @@ def discover(repo: Path, extra_skill_folders: tuple[str, ...] = ()) -> dict[str,
         }
         if test_counts:
             pkg_entry["test_file_counts"] = test_counts
+        if _frameworks is not None and _CATALOG is not None:
+            detected = _frameworks.detect(base, prod_files, _CATALOG)
+            pkg_entry["active_parts"], pkg_entry["parts"] = detected["active_parts"], detected["parts"]
         packages.append(pkg_entry)
     analyzers = []
     for item, name in names.items():
@@ -449,6 +460,8 @@ def discovery_digest(inventory: dict[str, Any]) -> dict[str, Any]:
         "governing_docs": inventory.get("governing_doc_hashes", {}),
         "unowned_sources": {kind: entry["dirs"] for kind, entry in inventory.get("unowned_sources", {}).items()},
         "top_level_source_dirs": inventory.get("top_level_source_dirs", []),
+        "parts": {package["root"]: sorted(f"{part['id']}[{','.join(part.get('libraries', []))}]" for part in package.get("parts", []))
+                  for package in inventory["packages"] if "parts" in package},
     }
 
 
@@ -486,6 +499,8 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
     stacks = {root: stack for root, stack in after.get("stacks", {}).items() if before.get("stacks", {}).get(root, stack) != stack}
     if stacks:
         structure["stacks"] = stacks
+    if "parts" in before and before["parts"] != after.get("parts"):
+        structure["parts"] = {"before": before["parts"], "after": after.get("parts")}
     if "package_roots" in structure or "stacks" in structure or "top_level_source_dirs" in structure:
         affected |= {"packages", "coverage"}
     if "analyzer_configs" in structure:
@@ -494,6 +509,8 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
         affected |= {"constraints"}
     if "unowned_sources" in structure:
         affected |= {"coverage"}
+    if "parts" in structure:
+        affected |= {"toolchain", "coverage"}
     _, body = read_frontmatter((child / "SKILL.md").read_text()) if (child / "SKILL.md").is_file() else ({}, "")
     recorded = provenance.get("blocks", {})
     edited = sorted(match.group(1) for match in MANAGED_RE.finditer(body)

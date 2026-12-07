@@ -63,7 +63,9 @@ class MonitorRuntimeTests(unittest.TestCase):
                                                 "--scope", str(outside), "--install", "never"]):
                 self.assertEqual(monitor.main(), 2)
 
-    def test_universal_baseline_for_go_and_rust_stacks(self):
+    def test_go_scope_without_catalog_tools_is_incomplete_not_clean(self):
+        """The runner hard-codes no baseline for other stacks: without a child's catalog tools a Go scope only gets
+        the repository-wide secret scan, so coverage is incomplete rather than a false clean result."""
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             repo = root / "go-svc"
@@ -73,58 +75,35 @@ class MonitorRuntimeTests(unittest.TestCase):
             files = monitor.repo_files(repo, [repo / "internal"])
             stack = monitor.detect_stack(repo, files)
             self.assertEqual(stack, {"python": False, "javascript": False, "typescript": False, "go": True})
-
-            csv_sample = (
-                '18,4,95,2,20,"Handle@1-20@internal/handler.go","internal/handler.go","Handle","Handle(w, r)",1,20\n'
-                '90,22,450,7,120,"Mega@22-141@internal/handler.go","internal/handler.go","Mega","Mega(a,b,c,d,e,f,g)",22,141\n'
-            )
-            parsed = monitor.parse_lizard_csv(csv_sample)
-            self.assertEqual(parsed["functions"][0]["name"], "Mega")
-            self.assertEqual(len(parsed["warnings"]), 1)
-
+            self.assertFalse(hasattr(monitor, "run_universal_baseline_checks"))
             bin_dir = root / "bin"
             bin_dir.mkdir()
-            (bin_dir / "lizard").write_text(f"#!/bin/sh\nprintf '%s' '{csv_sample}'\nexit 1\n")
-            (bin_dir / "jscpd").write_text(
-                "#!/bin/sh\n"
-                "out=''\n"
-                "while [ $# -gt 0 ]; do\n"
-                "  if [ \"$1\" = \"--output\" ]; then out=\"$2\"; shift 2; else shift; fi\n"
-                "done\n"
-                "mkdir -p \"$out\"\n"
-                "printf '{\"duplicates\":[{\"lines\":18}]}' > \"$out/jscpd-report.json\"\n"
-                "exit 0\n"
-            )
             (bin_dir / "gitleaks").write_text("#!/bin/sh\nexit 0\n")
-            for tool in ("lizard", "jscpd", "gitleaks"):
-                (bin_dir / tool).chmod(0o755)
-
+            (bin_dir / "gitleaks").chmod(0o755)
             out_dir = root / "report"
-            env_path = f"{bin_dir}:{os.environ.get('PATH', '')}"
-            with mock.patch.dict(os.environ, {"PATH": env_path}), \
+            with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}), \
                  mock.patch.object(sys, "argv", ["monitor", "--repo", str(repo), "--scope", "internal",
                                                  "--install", "never", "--out", str(out_dir)]), \
                  mock.patch("builtins.print"):
                 self.assertEqual(monitor.main(), 0)
             summary = json.loads((out_dir / "summary.json").read_text())
-            self.assertTrue(summary["coverage"]["complete"], summary["coverage"])
-            self.assertEqual(summary["coverage"]["categories"],
-                             {"complexity": "covered", "duplication": "covered", "security": "covered"})
-            self.assertEqual(summary["headlines"]["lizard_warnings"], 1)
-            self.assertEqual(summary["headlines"]["jscpd_clones"], 1)
-            statuses = {item["name"]: item["status"] for item in summary["results"]}
-            self.assertEqual(statuses, {"lizard": "findings", "jscpd": "findings", "gitleaks": "clean"})
+            self.assertEqual({item["name"] for item in summary["results"]}, {"gitleaks"})
+            self.assertEqual(summary["coverage"]["categories"], {"security": "covered"})
 
-            out_arch = root / "report-arch"
-            with mock.patch.dict(os.environ, {"PATH": str(bin_dir)}), \
-                 mock.patch.object(sys, "argv", ["monitor", "--repo", str(repo), "--scope", "internal",
-                                                 "--architecture", "--install", "never", "--out", str(out_arch)]), \
+    def test_js_suite_is_skipped_for_a_scope_without_js_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "web"
+            (repo / "supabase/migrations").mkdir(parents=True)
+            (repo / "package.json").write_text("{}")
+            (repo / "supabase/migrations/001.sql").write_text("select 1;\n")
+            out_dir = Path(folder) / "report"
+            with mock.patch.dict(os.environ, {"PATH": str(Path(folder))}), \
+                 mock.patch.object(sys, "argv", ["monitor", "--repo", str(repo), "--scope", "supabase",
+                                                 "--install", "never", "--out", str(out_dir)]), \
                  mock.patch("builtins.print"):
                 self.assertEqual(monitor.main(), 0)
-            arch_summary = json.loads((out_arch / "summary.json").read_text())
-            self.assertEqual(arch_summary["architecture"]["status"], "unavailable")
-            self.assertFalse(arch_summary["coverage"]["complete"])
-
+            names = {item["name"] for item in json.loads((out_dir / "summary.json").read_text())["results"]}
+            self.assertFalse(names & {"eslint", "jscpd", "knip_dead_code", "depcheck"}, names)
 
 if __name__ == "__main__":
     unittest.main()
