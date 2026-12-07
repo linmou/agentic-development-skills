@@ -4,18 +4,21 @@ Intent: Map smell requirements to common deterministic tools so the monitor stay
 
 ## Complexity
 
+- SQL and PL/pgSQL (dollar-quoted function, procedure and DO bodies): bundled `sql-complexity`.
+- Catalog `lizard` (Go, Rust, Java, Kotlin, C/C++, C#, Ruby, PHP, Swift, Scala, and TypeScript in Deno edge functions): cyclomatic complexity, function length and parameter counts.
 - Python: `radon cc` for cyclomatic complexity, `radon mi` for maintainability index, `ruff` rule families for long/complex functions when configured.
 - JavaScript/TypeScript: `eslint` with project rules when available. Without project config, treat complexity output as incomplete rather than inventing metrics.
 
 ## Duplication
 
-- Cross-language: `jscpd` for exact and near-duplicate blocks.
+- `jscpd`: builtin for JS/TS; catalog `jscpd` for other languages including SQL. It skips files below its minimum token count and then reports partial coverage.
 - Semantic duplication is a review prompt only. Use repeated tool findings, file names, and recurring function names as evidence.
 
 ## Dead or Unused Code
 
 - Python: `ruff` for unused imports and variables, `vulture` for suspected unused functions/classes/modules.
 - JavaScript/TypeScript: `eslint` for unused variables/imports, ordinary `knip` for unused files/exports/types/dependencies, `knip --production` for candidates lacking production consumers (tests remain intact), and `depcheck` for an additional suspected-unused-dependency signal.
+- Other ecosystems (Go, Rust, Java, C++, …): wire the stack's native SARIF-emitting analyzer (`golangci-lint run --output.sarif.path={out} {scope_paths}`, `cargo clippy` / `cargo-sarif`, `clang-tidy`, `pmd`) into `--local-detectors` with `"format": "sarif"`, `"shared": true`.
 - Compare equivalent files/exports in normal and production Knip JSON; production-only candidates are not guaranteed test-only, since configuration, entrypoints, external API consumers and dynamic resolution affect reachability.
 - Dynamic imports, decorators, routing, registries, plugin hooks, and reflection make dead-code findings suspect.
 
@@ -29,6 +32,7 @@ Intent: Map smell requirements to common deterministic tools so the monitor stay
 
 ## Coupling and Dependencies
 
+- Deno code (Supabase edge functions): catalog `deno-cycles` reads the `deno info` module graph for import cycles, because madge cannot resolve URL or `npm:` imports.
 - JavaScript/TypeScript: `madge` for circular dependencies and dependency graph evidence.
 - Python: prefer import-linter or pydeps only when already present in the project; the bundled script avoids forcing a project-specific architecture model.
 

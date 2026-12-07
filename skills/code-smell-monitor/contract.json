@@ -1,7 +1,7 @@
 {
   "contract_format": "skill-contract/1",
   "skill": "code-smell-monitor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "capability": "Run scoped, tool-based code smell monitoring and report findings with explicit coverage.",
   "request": {
     "type": "object",
@@ -138,6 +138,10 @@
     {
       "version": "1.1.0",
       "note": "Add optional local_detectors (child skill project-local detectors with shared coverage semantics) and log-only child_skill. Status rules unchanged."
+    },
+    {
+      "version": "1.2.0",
+      "note": "Local detectors may name a catalog tool installed in the child's .tools/ folder; a tool that is not installed counts as unavailable and one that has not passed its fixtures as unverified (both incomplete); a detector whose parts have no files in the scope is not_applicable. The Python and JS/TS suites run only on scopes containing their files; the hard-coded lizard baseline is removed (catalog tools replace it). Status rules unchanged."
     }
   ]
 }

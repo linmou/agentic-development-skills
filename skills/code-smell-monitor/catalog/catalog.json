@@ -1,0 +1,277 @@
+{
+  "schema": "csm-catalog/1",
+  "version": "1.0.0",
+  "areas": {
+    "complexity": "Functions or files too complex or too long to change safely.",
+    "duplication": "Copy-pasted code blocks.",
+    "dead_code": "Unused variables, exports, files or modules.",
+    "static_safety": "Type errors and statically detectable correctness or migration-safety faults.",
+    "security": "Leaked secrets and insecure code patterns.",
+    "dependency_health": "Unused, missing or vulnerable dependencies.",
+    "coupling": "Import cycles and over-connected modules.",
+    "data_access": "Database and API reads that are unbounded, repeated, over-fetching or issued in loops (N+1).",
+    "behavioral_redundancy": "Separate code paths that repeat the same work at runtime."
+  },
+  "languages": {
+    "python": [".py"],
+    "javascript": [".js", ".jsx", ".mjs", ".cjs"],
+    "typescript": [".ts", ".tsx", ".mts", ".cts"],
+    "sql": [".sql"],
+    "go": [".go"],
+    "rust": [".rs"],
+    "java": [".java"],
+    "kotlin": [".kt"],
+    "ruby": [".rb"],
+    "php": [".php"],
+    "csharp": [".cs"],
+    "swift": [".swift"],
+    "c": [".c", ".h"],
+    "cpp": [".cc", ".cpp", ".cxx", ".hpp", ".hh"],
+    "scala": [".scala"],
+    "lua": [".lua"],
+    "dart": [".dart"],
+    "objective-c": [".m", ".mm"]
+  },
+  "frameworks": [
+    {
+      "id": "supabase-edge-functions",
+      "kind": "part",
+      "title": "Supabase Edge Functions (Deno)",
+      "languages": ["typescript", "javascript"],
+      "paths": ["supabase/functions/**"],
+      "signals": {"files_any": ["supabase/functions/*/index.ts", "supabase/functions/*/index.js"]}
+    },
+    {
+      "id": "postgres-sql",
+      "kind": "part",
+      "title": "PostgreSQL scripts and migrations",
+      "languages": ["sql"],
+      "paths": ["**"],
+      "signals": {"files_any": ["**/*.sql"]},
+      "areas": ["complexity", "duplication", "static_safety", "security", "data_access"]
+    },
+    {
+      "id": "firebase-functions",
+      "kind": "part",
+      "title": "Firebase Cloud Functions",
+      "languages": ["typescript", "javascript"],
+      "paths": ["**"],
+      "signals": {"deps_any": ["firebase-functions"]}
+    },
+    {
+      "id": "react",
+      "kind": "part",
+      "title": "React application",
+      "languages": ["typescript", "javascript"],
+      "paths": ["**"],
+      "signals": {"deps_any": ["react"]}
+    },
+    {
+      "id": "supabase-js",
+      "kind": "library",
+      "title": "Supabase JS client",
+      "languages": ["typescript", "javascript"],
+      "signals": {"deps_any": ["@supabase/supabase-js"], "imports_any": ["@supabase/supabase-js"]}
+    },
+    {
+      "id": "firestore",
+      "kind": "library",
+      "title": "Cloud Firestore",
+      "languages": ["typescript", "javascript"],
+      "signals": {"deps_any": ["firebase-admin", "@google-cloud/firestore"], "imports_any": ["firebase-admin", "@google-cloud/firestore", "firebase/firestore"]}
+    }
+  ],
+  "tools": [
+    {
+      "id": "js-eslint", "title": "ESLint (runner JS/TS suite)", "areas": ["complexity", "dead_code", "static_safety"],
+      "applies_to": {"languages_any": ["javascript", "typescript"], "frameworks_none": ["supabase-edge-functions"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "misses": "Uses the package's own ESLint configuration; rules it does not enable are not checked."
+    },
+    {
+      "id": "js-tsc", "title": "tsc --noEmit (runner JS/TS suite)", "areas": ["static_safety"],
+      "applies_to": {"languages_any": ["typescript"], "frameworks_none": ["supabase-edge-functions"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "misses": "Only files the package tsconfig includes."
+    },
+    {
+      "id": "js-knip", "title": "Knip (runner JS/TS suite)", "areas": ["dead_code", "dependency_health"],
+      "applies_to": {"languages_any": ["javascript", "typescript"], "frameworks_none": ["supabase-edge-functions"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "misses": "Entry points Knip cannot infer are reported as unused."
+    },
+    {
+      "id": "js-jscpd", "title": "jscpd (runner JS/TS suite)", "areas": ["duplication"],
+      "applies_to": {"languages_any": ["javascript", "typescript"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "misses": "Token-level clones only; renamed or restructured copies are missed."
+    },
+    {
+      "id": "js-madge", "title": "madge --circular (runner JS/TS suite)", "areas": ["coupling"],
+      "applies_to": {"languages_any": ["javascript", "typescript"], "frameworks_none": ["supabase-edge-functions"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "misses": "Import cycles only; fan-in and layer rules need --architecture."
+    },
+    {
+      "id": "js-depcheck", "title": "depcheck and package audit (runner JS/TS suite)", "areas": ["dependency_health"],
+      "applies_to": {"languages_any": ["javascript", "typescript"], "frameworks_none": ["supabase-edge-functions"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "misses": "Dynamic requires and config-only dependencies."
+    },
+    {
+      "id": "js-behavioral-redundancy", "title": "behavioral_redundancy.cjs (runner JS/TS suite)", "areas": ["behavioral_redundancy"],
+      "applies_to": {"languages_any": ["javascript", "typescript"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "misses": "Call graph stops at unresolved imports; reports partial coverage there."
+    },
+    {
+      "id": "py-ruff", "title": "Ruff (runner Python suite)", "areas": ["complexity", "dead_code", "static_safety"],
+      "applies_to": {"languages_any": ["python"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "misses": "Rules outside the repository's Ruff selection."
+    },
+    {
+      "id": "py-radon", "title": "Radon (runner Python suite)", "areas": ["complexity"],
+      "applies_to": {"languages_any": ["python"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "misses": "Metrics only; no thresholds are enforced."
+    },
+    {
+      "id": "py-vulture", "title": "Vulture (runner Python suite)", "areas": ["dead_code"],
+      "applies_to": {"languages_any": ["python"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "misses": "Dynamic attribute access and framework callbacks give false positives."
+    },
+    {
+      "id": "py-bandit", "title": "Bandit (runner Python suite)", "areas": ["security"],
+      "applies_to": {"languages_any": ["python"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "misses": "Pattern-level checks without dataflow."
+    },
+    {
+      "id": "py-mypy", "title": "mypy (runner Python suite)", "areas": ["static_safety"],
+      "applies_to": {"languages_any": ["python"]},
+      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "misses": "Untyped code is not checked unless the repository config enables it."
+    },
+    {
+      "id": "gitleaks", "title": "Gitleaks (runner secret scan)", "areas": ["security"],
+      "applies_to": {"languages_any": ["*"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "builtin", "suite": "any", "provision": {"method": "go", "package": "github.com/zricethezav/gitleaks/v8", "version": "v8.30.1", "bin": "gitleaks"}},
+      "misses": "Scans the whole repository working tree, not only the scope."
+    },
+    {
+      "id": "data-access-descriptors", "title": "data_access.cjs with the child's query-API descriptors", "areas": ["data_access"],
+      "applies_to": {"languages_any": ["javascript", "typescript"]},
+      "requires": ["query_api_descriptor"],
+      "mode": "static", "maturity": "stable", "install": {"method": "bundled", "script": "data_access.cjs"},
+      "misses": "Only calls described by a query-API descriptor; runtime query counts are not measured."
+    },
+    {
+      "id": "lizard", "title": "Lizard cyclomatic complexity and function size", "areas": ["complexity"],
+      "applies_to": {"languages_any": ["python", "javascript", "typescript", "go", "rust", "java", "kotlin", "ruby", "php", "csharp", "swift", "c", "cpp", "scala", "lua", "objective-c"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "pip", "package": "lizard", "version": "1.26.1", "bin": "lizard"},
+      "run": ["{bin}", "--csv", "{scope_paths}"],
+      "output": "lizard_csv",
+      "options": {"max_ccn": 15, "max_length": 100, "max_params": 6},
+      "misses": "Function-level metrics only; no data-flow or file-level design signals.",
+      "fixtures": {"positive": ["fixtures/lizard/positive"], "negative": ["fixtures/lizard/negative"]}
+    },
+    {
+      "id": "jscpd", "title": "jscpd copy-paste detection", "areas": ["duplication"],
+      "applies_to": {"languages_any": ["python", "sql", "go", "rust", "java", "kotlin", "ruby", "php", "csharp", "swift", "c", "cpp", "scala", "lua", "dart", "objective-c"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "npm", "package": "jscpd", "version": "5.4.3", "bin": "jscpd"},
+      "run": ["{bin}", "--silent", "--reporters", "json", "--output", "{work}", "--min-lines", "5", "--min-tokens", "50", "{scope_paths}"],
+      "output": "jscpd_json",
+      "misses": "Token-level clones only; renamed or restructured copies are missed.",
+      "fixtures": {"positive": ["fixtures/jscpd/positive"], "negative": ["fixtures/jscpd/negative"]}
+    },
+    {
+      "id": "deno-lint", "title": "deno lint", "areas": ["static_safety", "dead_code"],
+      "applies_to": {"frameworks_any": ["supabase-edge-functions"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "npm", "package": "deno", "version": "2.9.6", "bin": "deno"},
+      "run": ["{bin}", "lint", "--json", "{scope_paths}"],
+      "output": "deno_lint_json",
+      "misses": "Deno's recommended rule set only; dead exports across files are not detected.",
+      "fixtures": {"positive": ["fixtures/deno-lint/positive"], "negative": ["fixtures/deno-lint/negative"]}
+    },
+    {
+      "id": "deno-check", "title": "deno check (type checking)", "areas": ["static_safety"],
+      "applies_to": {"frameworks_any": ["supabase-edge-functions"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "npm", "package": "deno", "version": "2.9.6", "bin": "deno"},
+      "run": ["{bin}", "check", "--no-lock", "{scope_paths}"],
+      "output": "deno_check_text",
+      "timeout": 600,
+      "misses": "Remote imports must be downloadable; unresolved modules make the result partial.",
+      "fixtures": {"positive": ["fixtures/deno-check/positive"], "negative": ["fixtures/deno-check/negative"]}
+    },
+    {
+      "id": "deno-cycles", "title": "Import cycles from the deno info module graph", "areas": ["coupling"],
+      "applies_to": {"frameworks_any": ["supabase-edge-functions"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "npm", "package": "deno", "version": "2.9.6", "bin": "deno"},
+      "run": ["{bin}", "info", "--json", "--no-lock", "{file}"],
+      "output": "deno_info_json",
+      "timeout": 300,
+      "misses": "Only import cycles among local modules; dynamic import() with computed specifiers and over-connected (but acyclic) modules are not reported. Remote imports must be downloadable.",
+      "fixtures": {"positive": ["fixtures/deno-cycles/positive"], "negative": ["fixtures/deno-cycles/negative"]}
+    },
+    {
+      "id": "sql-complexity", "title": "Complexity of SQL and PL/pgSQL routine bodies", "areas": ["complexity"],
+      "applies_to": {"frameworks_any": ["postgres-sql"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "bundled", "script": "sql_complexity.py"},
+      "run": ["{python}", "{scripts}/sql_complexity.py", "--repo", "{repo}", "--scope-file", "{scope_file}", "--out", "{out}",
+              "--max-ccn", "15", "--max-length", "100", "--max-nesting", "5"],
+      "output": "csm",
+      "misses": "Only dollar-quoted CREATE FUNCTION/PROCEDURE and DO bodies; old single-quoted bodies, dynamic SQL in EXECUTE strings and view or policy expressions are not measured.",
+      "fixtures": {"positive": ["fixtures/sql-complexity/positive"], "negative": ["fixtures/sql-complexity/negative"]}
+    },
+    {
+      "id": "postgres-live-query-review", "title": "Read-only query statistics and plans from a live Postgres database",
+      "areas": ["data_access"],
+      "applies_to": {"frameworks_any": ["postgres-sql"]},
+      "mode": "runtime", "maturity": "experimental",
+      "install": {"method": "system", "bin": "psql"},
+      "decision": {
+        "question": "May reviews connect to a live Postgres database to read query statistics and EXPLAIN plans for the SQL in this part?",
+        "reads": "pg_stat_statements (slowest and most frequent statements, including query text), pg_stat_user_tables (sequential vs index scans) and plain EXPLAIN plans (statements are planned, not executed). No table rows are selected.",
+        "risks": "Needs credentials for a real database; query text in statistics can contain literal values; load is small but not zero. Prefer a local or branch database over production.",
+        "requires": ["target", "connection_env"],
+        "if_declined": "data_access for this part stays a coverage gap; static SQL tools do not measure query cost."
+      },
+      "commands": [
+        "psql \"${connection_env}\" -v ON_ERROR_STOP=1 -c \"select calls, round(total_exec_time) as total_ms, round(mean_exec_time::numeric, 1) as mean_ms, rows, left(query, 200) as query from pg_stat_statements order by total_exec_time desc limit 25\"",
+        "psql \"${connection_env}\" -v ON_ERROR_STOP=1 -c \"select relname, seq_scan, seq_tup_read, idx_scan, n_live_tup from pg_stat_user_tables where seq_scan > 0 order by seq_tup_read desc limit 25\"",
+        "psql \"${connection_env}\" -v ON_ERROR_STOP=1 -c \"EXPLAIN (FORMAT JSON) <statement under review>\""
+      ],
+      "misses": "Only what the chosen database has executed (pg_stat_statements must be enabled); plans reflect that database's data volume, which may differ from production."
+    },
+    {
+      "id": "squawk", "title": "Squawk PostgreSQL migration linter", "areas": ["static_safety"],
+      "applies_to": {"languages_any": ["sql"], "frameworks_any": ["postgres-sql"]},
+      "mode": "static", "maturity": "stable",
+      "install": {"method": "npm", "package": "squawk-cli", "version": "2.75.0", "bin": "squawk"},
+      "run": ["{bin}", "--reporter", "json", "{scope_paths}"],
+      "output": "squawk_json",
+      "misses": "Migration safety (locks, rewrites, unsafe types); does not judge query cost or PL/pgSQL logic.",
+      "fixtures": {"positive": ["fixtures/squawk/positive"], "negative": ["fixtures/squawk/negative"]}
+    },
+    {
+      "id": "ast-grep-firestore", "title": "ast-grep starter rules for Firestore reads", "areas": ["data_access"],
+      "applies_to": {"languages_any": ["typescript", "javascript"], "libraries_any": ["firestore"]},
+      "mode": "static", "maturity": "starter",
+      "install": {"method": "npm", "package": "@ast-grep/cli", "version": "0.51.3", "bin": "ast-grep"},
+      "rules": "rules/ast-grep-firestore",
+      "run": ["{bin}", "scan", "--config", "{rules}/sgconfig.yml", "--format", "sarif", "{scope_paths}"],
+      "output": "sarif",
+      "misses": "Syntactic match on query-shaped receivers; reads hidden behind helper functions are missed.",
+      "fixtures": {"positive": ["fixtures/ast-grep-firestore/positive"], "negative": ["fixtures/ast-grep-firestore/negative"]}
+    }
+  ]
+}

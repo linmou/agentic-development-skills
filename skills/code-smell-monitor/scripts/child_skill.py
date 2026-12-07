@@ -32,30 +32,75 @@ UPSTREAM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from monitor_freshness import (  # noqa: E402  shared with generated children, which carry a copy
     ANALYZER_PATTERNS, AUXILIARY_SCRIPT_EXTENSIONS, DECISION_DIRS, EXTENSIONS, INSTRUCTION_FILES, INVENTORY_SCHEMA,
-    JS_TS_EXTENSIONS, LOCKFILES, MANAGED_RE, MANIFESTS, PACKAGE_JSON_TOOLS, PYPROJECT_TOOLS, SCHEMA, SCRIPT_KEYS,
-    SKILLS_DIRS, SKIP_DIRS, SUPPORTED_STACKS, TEST_FILE_RE, TYPE_STUB_EXTENSIONS,
+    JS_TS_EXTENSIONS, KNOWN_STACKS, LOCKFILES, MANAGED_RE, MANIFESTS, PACKAGE_JSON_TOOLS, PYPROJECT_TOOLS, SCHEMA,
+    SCRIPT_KEYS, SKILLS_DIRS, SKIP_DIRS, SUPPORTED_STACKS, TEST_FILE_RE, TYPE_STUB_EXTENSIONS,
     discover, discovery_digest, freshness, is_git, list_files, manifest_kind, owning_root, read_frontmatter, rel, sha,
 )
+import frameworks  # noqa: E402  detector catalog, also copied into every child
 GENERATOR = "code-smell-monitor child_skill.py"
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
-# Files every child carries as its own copies: the analyzers it runs and the references it interprets with.
+# All copyable toolkit files, plus stack-selective subsets so children only carry adapters their stacks use.
 COPIED_SCRIPTS = ["code_smell_monitor.py", "architecture_graph.py", "python_architecture.py", "requirement_interpretation.py",
-                  "local_detectors.py", "monitor_freshness.py", "behavioral_redundancy.cjs", "data_access.cjs",
+                  "local_detectors.py", "monitor_freshness.py", "frameworks.py", "toolchain.py", "behavioral_redundancy.cjs", "data_access.cjs",
                   "focused_redundancy.py", "compact_redundancy.py", "source_inventory.cjs"]
 COPIED_REFERENCES = ["review-workflow.md", "agent-interpretation.md", "architecture-analysis.md", "redundancy-review.md",
                      "data-access-review.md", "focused-review.md", "tool_matrix.md"]
 
+CORE_SCRIPTS = {"code_smell_monitor.py", "local_detectors.py", "monitor_freshness.py", "frameworks.py", "toolchain.py"}
+CATALOG_DIR = UPSTREAM / "catalog"
+PYTHON_SCRIPTS = {"architecture_graph.py", "python_architecture.py", "requirement_interpretation.py"}
+JS_SCRIPTS = {"architecture_graph.py", "requirement_interpretation.py", "behavioral_redundancy.cjs",
+              "data_access.cjs", "focused_redundancy.py", "compact_redundancy.py", "source_inventory.cjs"}
+CORE_REFERENCES = {"review-workflow.md", "agent-interpretation.md", "data-access-review.md", "tool_matrix.md"}
+PYTHON_REFERENCES = {"architecture-analysis.md"}
+JS_REFERENCES = {"architecture-analysis.md", "redundancy-review.md", "focused-review.md"}
 
-def copied_sources() -> dict[str, Path]:
-    files = {f"scripts/{name}": UPSTREAM / "scripts" / name for name in COPIED_SCRIPTS}
-    files.update({f"references/{name}": UPSTREAM / "references" / name for name in COPIED_REFERENCES})
+
+def copied_sources(spec: dict[str, Any] | None = None) -> dict[str, Path]:
+    if spec is None:
+        scripts, refs = COPIED_SCRIPTS, COPIED_REFERENCES
+    else:
+        stacks = {s for pkg in spec.get("packages", []) if isinstance(pkg, dict) for s in pkg.get("stacks", [])}
+        uses_arch = any(isinstance(pkg, dict) and pkg.get("architecture") for pkg in spec.get("packages", []))
+        want_scripts = set(CORE_SCRIPTS)
+        want_refs = set(CORE_REFERENCES)
+        if "python" in stacks:
+            want_scripts |= PYTHON_SCRIPTS
+            want_refs |= PYTHON_REFERENCES
+        if {"javascript", "typescript"} & stacks:
+            want_scripts |= JS_SCRIPTS
+            want_refs |= JS_REFERENCES
+        elif uses_arch:
+            want_scripts |= {"architecture_graph.py", "requirement_interpretation.py"}
+            want_refs |= {"architecture-analysis.md"}
+        scripts = [name for name in COPIED_SCRIPTS if name in want_scripts]
+        refs = [name for name in COPIED_REFERENCES if name in want_refs]
+    files = {f"scripts/{name}": UPSTREAM / "scripts" / name for name in scripts}
+    files.update({f"references/{name}": UPSTREAM / "references" / name for name in refs})
+    files["catalog/catalog.json"] = CATALOG_DIR / "catalog.json"
+    if spec is not None:
+        catalog = frameworks.load_catalog()
+        tools = {tool["id"]: tool for tool in catalog["tools"]}
+        for tool_id in sorted({entry.get("tool") for entry in spec.get("toolchain", []) if isinstance(entry, dict)}):
+            tool = tools.get(tool_id)
+            if not tool:
+                continue
+            script = (tool.get("install") or {}).get("script")
+            if (tool.get("install") or {}).get("method") == "bundled" and script and script.endswith(".py"):
+                files[f"scripts/{script}"] = UPSTREAM / "scripts" / script  # bundled runnable tool, copied only when selected
+            folders = [*(tool.get("fixtures") or {}).get("positive", []), *(tool.get("fixtures") or {}).get("negative", [])]
+            folders += [tool["rules"]] if tool.get("rules") else []
+            for folder in folders:
+                source = CATALOG_DIR / folder
+                members = [source] if source.is_file() else sorted(item for item in source.rglob("*") if item.is_file())
+                files.update({f"catalog/{item.relative_to(CATALOG_DIR).as_posix()}": item for item in members})
     return files
 
 
 # Managed blocks, in document order, and the spec sections each renders.
-BLOCKS = ["workflow", "toolkit", "packages", "analyzers", "rules", "constraints",
+BLOCKS = ["workflow", "toolkit", "packages", "toolchain", "analyzers", "rules", "constraints",
           "data-access", "detectors", "coverage", "provenance"]
 MANUAL = {
     "manual-rules": "## Manual rules\n\nRules maintained by people. Refresh never rewrites this section.\n\n"
@@ -113,10 +158,10 @@ def upstream_version() -> str:
 def draft_spec(inventory: dict[str, Any]) -> dict[str, Any]:
     packages = []
     for package in inventory["packages"]:
-        if not package["supported"]:
+        if not package["stacks"]:
             continue
         packages.append({
-            "root": package["root"], "stacks": package["supported"], "install": package["install"],
+            "root": package["root"], "stacks": package["stacks"], "install": package["install"],
             "existing_checks": [f"npm run {key}" for key in package["scripts"]],
             "architecture": False,
             "scopes": [{"name": "package", "paths": [package["root"]], "purpose": "TODO: replace with the smallest meaningful review scopes"}],
@@ -128,9 +173,324 @@ def draft_spec(inventory: dict[str, Any]) -> dict[str, Any]:
         "analyzers": [{"name": item["analyzer"], "config": item["path"], "package": item["package"],
                        "use": "TODO: how reviews use this configuration"} for item in inventory["analyzer_configs"]],
         "rules": [], "constraints": [], "data_access": {"query_apis": [], "entrypoints": []},
-        "detectors": [], "gaps": [],
+        "toolchain": draft_toolchain(inventory), "local_tools": [], "detectors": [], "gaps": draft_gaps(inventory),
+        "runtime_checks": draft_runtime_checks(inventory),
         "unknowns": ["Governing decisions not yet assessed: read instruction and decision candidates before adding constraints."],
     }
+
+
+# ---------------------------------------------------------------- detector catalog and toolchain
+
+def catalog_tools(spec: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    catalog = frameworks.load_catalog()
+    return catalog, frameworks.tool_index(catalog, (spec or {}).get("local_tools", []))
+
+
+def inventory_parts(inventory: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    return {package["root"]: package.get("parts", []) for package in inventory.get("packages", [])}
+
+
+def effective_toolchain(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """The spec's toolchain plus the data-access detector for every package with query-API descriptors:
+    writing a descriptor is what selects that detector."""
+    entries = [entry for entry in spec.get("toolchain", []) if isinstance(entry, dict)]
+    for package in spec.get("packages", []):
+        if isinstance(package, dict) and query_descriptors(spec, package) and not any(
+                entry.get("tool") == "data-access-descriptors" and entry.get("package") == package.get("root") for entry in entries):
+            entries.append({"tool": "data-access-descriptors", "package": package["root"], "implicit": True})
+    return entries
+
+
+def catalog_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Per package, part and area: applicable tools in selection order. Reference for the agent's toolchain choice."""
+    catalog, tools = catalog_tools(spec)
+    out = []
+    for package in inventory.get("packages", []):
+        for row in frameworks.candidates(package.get("parts", []), tools, catalog):
+            out.append({"package": package["root"], **row})
+    return out
+
+
+def draft_toolchain(inventory: dict[str, Any]) -> list[dict[str, Any]]:
+    """The first stable candidate for every package, part and area; the agent reviews and edits it."""
+    catalog, tools = catalog_tools()
+    chosen: dict[tuple[str, str], set[str]] = {}
+    for row in catalog_candidates(inventory):
+        usable = [tool for tool in row["tools"] if "query_api_descriptor" not in tools[tool].get("requires", [])]
+        stable = [tool for tool in usable if tools[tool].get("maturity") == "stable"]
+        pick = (stable or usable or [None])[0]
+        if pick:
+            chosen.setdefault((row["package"], pick), set()).add(row["part"])
+    return [{"tool": tool, "package": root, "parts": sorted(parts)} for (root, tool), parts in sorted(chosen.items())]
+
+
+def draft_runtime_checks(inventory: dict[str, Any]) -> list[dict[str, Any]]:
+    """A pending runtime check wherever a runtime tool could cover a cell the draft toolchain leaves uncovered. Only a
+    human moves it to approved or declined; the agent never decides it."""
+    _, tools = catalog_tools()
+    spec = {"packages": [{"root": package["root"]} for package in inventory.get("packages", []) if package.get("stacks")],
+            "toolchain": draft_toolchain(inventory), "gaps": []}
+    parts_by_root = inventory_parts(inventory)
+    wanted: dict[tuple[str, str], set[str]] = {}
+    for row in coverage_matrix(spec, inventory):
+        if row["tools"]:
+            continue
+        part = next(item for item in parts_by_root.get(row["package"], []) if item["id"] == row["part"])
+        for suggestion in frameworks.runtime_suggestions([part], tools):
+            if row["area"] in suggestion["areas"]:
+                wanted.setdefault((row["package"], suggestion["tool"]), set()).add(row["part"])
+    return [{"tool": tool, "package": root, "parts": sorted(parts), "decision": "pending"}
+            for (root, tool), parts in sorted(wanted.items())]
+
+
+def draft_gaps(inventory: dict[str, Any]) -> list[dict[str, Any]]:
+    """A TODO gap for every package, part and area the draft toolchain leaves uncovered and no runtime check could
+    cover; the agent must explain each."""
+    spec = {"packages": [{"root": package["root"]} for package in inventory.get("packages", []) if package.get("stacks")],
+            "toolchain": draft_toolchain(inventory), "gaps": [], "runtime_checks": draft_runtime_checks(inventory)}
+    return [{"area": row["area"], "package": row["package"], "part": row["part"],
+             "reason": "TODO: no catalog tool selected; explain why this area is not covered, or add a local tool"}
+            for row in coverage_matrix(spec, inventory) if not row["tools"] and not row["pending_decision"]]
+
+
+def selected_parts(entry: dict[str, Any], tool: dict[str, Any], parts: list[dict[str, Any]]) -> list[str]:
+    wanted = entry.get("parts")
+    return [part["id"] for part in parts if (not wanted or part["id"] in wanted) and frameworks.applies(tool, part)]
+
+
+def coverage_matrix(spec: dict[str, Any], inventory: dict[str, Any]) -> list[dict[str, Any]]:
+    """One row per package, part and area: the selected tools, a recorded gap, or nothing (uncovered)."""
+    catalog, tools = catalog_tools(spec)
+    parts_by_root = inventory_parts(inventory)
+    rows = []
+    for package in spec.get("packages", []):
+        root = package["root"]
+        for part in parts_by_root.get(root, []):
+            for area in frameworks.part_areas(part, catalog):
+                covering = []
+                for entry in effective_toolchain(spec):
+                    tool = tools.get(entry.get("tool"))
+                    if entry.get("package") != root or not tool or area not in tool["areas"]:
+                        continue
+                    if part["id"] in selected_parts(entry, tool, parts_by_root.get(root, [])):
+                        covering.append(tool["id"])
+                for detector in spec.get("detectors", []):  # repository detectors (custom or native/SARIF)
+                    if area in detector.get("categories", []) and (not detector.get("packages") or root in detector["packages"]) \
+                            and (not detector.get("parts") or part["id"] in detector["parts"]):
+                        covering.append(f"detector:{detector['id']}")
+                runtime = runtime_cells(spec, tools, root, part, area)
+                covering += [f"runtime:{tool_id}" for tool_id in runtime["approved"]]
+                gap = next((gap for gap in spec.get("gaps", []) if gap.get("area") == area
+                            and gap.get("package") in (None, root) and gap.get("part") in (None, part["id"])), None)
+                pending = runtime["pending"] if not covering else []
+                rows.append({"package": root, "part": part["id"], "area": area, "tools": covering,
+                             "gap": gap.get("reason") if gap and not covering else None,
+                             "not_applicable": bool(gap and not covering and gap.get("not_applicable")),
+                             "pending_decision": pending})
+    return rows
+
+
+def validate_toolchain(spec: dict[str, Any], repo: Path, inventory: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    catalog = frameworks.load_catalog()
+    local = spec.get("local_tools", [])
+    if not isinstance(local, list):
+        return ["local_tools: list required"]
+    errors += frameworks.validate_tools(local, catalog, base=repo, where_prefix="local_tools")
+    catalog_ids = {tool["id"] for tool in catalog["tools"]}
+    for index, tool in enumerate(local):
+        where = f"local_tools[{index}]"
+        if isinstance(tool, dict) and tool.get("id") in catalog_ids:
+            errors.append(f"{where}.id: {tool['id']} is a catalog tool; choose another id")
+        policy = tool.get("policy") if isinstance(tool, dict) else None
+        if not isinstance(policy, dict) or not policy.get("sources") or not policy.get("statement"):
+            errors.append(f"{where}.policy: statement and sources (repository rules that allow this tool) required")
+        else:
+            for path in policy["sources"]:
+                check_path(repo, path, f"{where}.policy.sources", errors)
+        if isinstance(tool, dict) and tool.get("rules"):
+            check_path(repo, tool["rules"], f"{where}.rules", errors)
+    _, tools = catalog_tools(spec)
+    parts_by_root = inventory_parts(inventory)
+    roots = {package.get("root") for package in spec.get("packages", []) if isinstance(package, dict)}
+    seen: set[tuple[str, str]] = set()
+    for index, entry in enumerate(spec.get("toolchain", [])):
+        where = f"toolchain[{index}]"
+        if not require(entry, ["tool", "package"], where, errors):
+            continue
+        tool = tools.get(entry["tool"])
+        if tool is None:
+            errors.append(f"{where}.tool: unknown tool {entry['tool']!r} (catalog or local_tools)")
+            continue
+        if entry["package"] not in roots:
+            errors.append(f"{where}.package: {entry['package']} is not a listed package root")
+            continue
+        if (entry["package"], entry["tool"]) in seen:
+            errors.append(f"{where}: {entry['tool']} listed twice for {entry['package']}")
+        seen.add((entry["package"], entry["tool"]))
+        parts = parts_by_root.get(entry["package"], [])
+        known = {part["id"] for part in parts}
+        for part in entry.get("parts", []) or []:
+            if part not in known:
+                errors.append(f"{where}.parts: {part} is not a discovered part of {entry['package']} ({', '.join(sorted(known))})")
+            elif not frameworks.applies(tool, next(item for item in parts if item["id"] == part)):
+                errors.append(f"{where}.parts: {entry['tool']} does not apply to {part}")
+        if not selected_parts(entry, tool, parts):
+            errors.append(f"{where}: {entry['tool']} applies to no part of {entry['package']}")
+        if "query_api_descriptor" in tool.get("requires", []):
+            package = next(item for item in spec["packages"] if item.get("root") == entry["package"])
+            if not query_descriptors(spec, package):
+                errors.append(f"{where}: {entry['tool']} needs a data_access.query_apis descriptor for {entry['package']}")
+        if tool.get("mode") == "runtime":
+            errors.append(f"{where}: runtime tool {entry['tool']} cannot run in scope commands; list it under runtime_checks")
+    for index, entry in enumerate(spec.get("runtime_checks", [])):
+        errors += validate_runtime_check(entry, f"runtime_checks[{index}]", tools, roots, parts_by_root, repo)
+    for row in coverage_matrix(spec, inventory):
+        if not row["tools"] and not row["gap"] and not row["pending_decision"]:
+            candidates = next((item["tools"] for item in catalog_candidates(inventory, spec)
+                               if item["package"] == row["package"] and item["part"] == row["part"] and item["area"] == row["area"]), [])
+            hint = f"select one of {', '.join(candidates)}" if candidates else "no catalog tool applies; add a local tool"
+            runtime = sorted({item["tool"] for item in frameworks.runtime_suggestions(
+                [part for part in parts_by_root.get(row["package"], []) if part["id"] == row["part"]], tools)
+                if row["area"] in item["areas"]})
+            hint += f"; or record a pending runtime check for a human to decide ({', '.join(runtime)})" if runtime else ""
+            errors.append(f"coverage: {row['package']} / {row['part']} / {row['area']} is uncovered: {hint}, "
+                          "or record a gap with this area, package and part")
+    return errors
+
+
+DECISIONS = ("pending", "approved", "declined")
+ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+
+
+def validate_runtime_check(entry: Any, where: str, tools: dict[str, Any], roots: set[Any],
+                           parts_by_root: dict[str, list[dict[str, Any]]], repo: Path) -> list[str]:
+    """A runtime check is a decision a human owns. The agent may only record it as `pending`; `approved` and
+    `declined` carry who decided and when, and an approval names the fields the tool's `decision.requires` lists."""
+    errors: list[str] = []
+    if not require(entry, ["tool", "package", "decision"], where, errors) or \
+            not all(isinstance(entry, dict) and entry.get(key) for key in ("tool", "package", "decision")):
+        if isinstance(entry, dict) and "approved_by" in entry:
+            errors.append(f"{where}: use decision: approved with decided_by and decided_on instead of approved_by")
+        return errors
+    tool = tools.get(entry["tool"])
+    if tool is None or tool.get("mode") != "runtime":
+        return errors + [f"{where}.tool: {entry['tool']!r} is not a runtime tool"]
+    if entry["package"] not in roots:
+        errors.append(f"{where}.package: {entry['package']} is not a listed package root")
+    parts = parts_by_root.get(entry["package"], [])
+    for part in entry.get("parts", []) or []:
+        found = next((item for item in parts if item["id"] == part), None)
+        if found is None or not frameworks.applies(tool, found):
+            errors.append(f"{where}.parts: {entry['tool']} does not apply to {part} in {entry['package']}")
+    decision = entry["decision"]
+    if decision not in DECISIONS:
+        return errors + [f"{where}.decision: one of {', '.join(DECISIONS)}"]
+    decided = [key for key in ("decided_by", "decided_on") if entry.get(key)]
+    if decision == "pending":
+        if decided:
+            errors.append(f"{where}: a pending decision has no {' or '.join(decided)}; set decision when a human decides")
+        return errors
+    for key in ("decided_by", "decided_on"):
+        if not entry.get(key):
+            errors.append(f"{where}.{key}: required for a {decision} decision (the human who decided, and the date)")
+    if decision == "declined":
+        if not entry.get("reason"):
+            errors.append(f"{where}.reason: required for a declined decision")
+        return errors
+    for key in (tool.get("decision") or {}).get("requires", []):
+        if key == "edits":
+            if not isinstance(entry.get("edits"), list):
+                errors.append(f"{where}.edits: list of the files changed to enable this check required")
+            continue
+        if not entry.get(key):
+            errors.append(f"{where}.{key}: required to approve {entry['tool']}")
+    if entry.get("connection_env") and not ENV_NAME.match(str(entry["connection_env"])):
+        errors.append(f"{where}.connection_env: the NAME of an environment variable (e.g. CSM_DB_URL), never a connection string")
+    for path in entry.get("edits", []) or []:
+        check_path(repo, path, f"{where}.edits", errors)
+    return errors
+
+
+def runtime_cells(spec: dict[str, Any], tools: dict[str, Any], root: str, part: dict[str, Any], area: str) -> dict[str, list[str]]:
+    """Runtime checks for one cell, by decision."""
+    out: dict[str, list[str]] = {decision: [] for decision in DECISIONS}
+    for entry in spec.get("runtime_checks", []):
+        tool = tools.get(entry.get("tool")) if isinstance(entry, dict) else None
+        if not tool or entry.get("package") != root or area not in tool["areas"] or not frameworks.applies(tool, part):
+            continue
+        if entry.get("parts") and part["id"] not in entry["parts"]:
+            continue
+        if entry.get("decision") in out:
+            out[entry["decision"]].append(tool["id"])
+    return out
+
+
+def tool_entry(tool: dict[str, Any], repo: Path, child: Path) -> dict[str, Any]:
+    """A toolchain.json entry: install recipe, run template and child-relative fixture and rule paths."""
+    def child_path(path: str) -> str:
+        if tool.get("origin") == "catalog":
+            return f"catalog/{path}"
+        return os.path.relpath(repo / path, child)
+
+    fixtures = tool.get("fixtures") or {}
+    entry = {key: tool[key] for key in ("id", "title", "areas", "mode", "maturity", "install", "run", "output", "options",
+                                        "timeout", "misses") if key in tool}
+    entry["origin"] = tool.get("origin", "catalog")
+    if fixtures:
+        entry["fixtures"] = {kind: [child_path(item) for item in fixtures.get(kind, [])] for kind in ("positive", "negative")}
+    if tool.get("rules"):
+        entry["rules"] = child_path(tool["rules"])
+    return entry
+
+
+def toolchain_file(spec: dict[str, Any], repo: Path) -> dict[str, Any] | None:
+    if "toolchain" not in spec:
+        return None
+    catalog, tools = catalog_tools(spec)
+    child = child_dir(repo, spec)
+    ids = sorted({entry["tool"] for entry in effective_toolchain(spec) if entry.get("tool") in tools})
+    return {"schema": "csm-toolchain/1", "catalog_version": catalog["version"],
+            "tools": [tool_entry(tools[tool_id], repo, child) for tool_id in ids]}
+
+
+def toolchain_detectors(spec: dict[str, Any], package: dict[str, Any], inventory: dict[str, Any]) -> list[dict[str, Any]]:
+    """Detector-manifest entries for the runnable tools selected for one package."""
+    if "toolchain" not in spec:
+        return []
+    _, tools = catalog_tools(spec)
+    child = child_dir(Path("."), spec)
+    parts = inventory_parts(inventory).get(package["root"], [])
+    out = []
+    for entry in effective_toolchain(spec):
+        tool = tools.get(entry.get("tool"))
+        if entry.get("package") != package["root"] or not tool or not tool.get("run"):
+            continue
+        install = tool.get("install") or {}
+        resolved = tool_entry(tool, Path("."), child)
+        item = {"id": tool["id"], "catalog": tool["id"], "command": tool["run"], "format": tool.get("output", "csm"),
+                "categories": tool["areas"], "parts": selected_parts(entry, tool, parts),
+                "tool": {"id": tool["id"], "method": install.get("method"), "bin": install.get("bin"), "version": install.get("version")}}
+        if resolved.get("rules"):
+            item["rules"] = resolved["rules"]
+        for key in ("options", "timeout"):
+            if key in tool:
+                item[key] = tool[key]
+        if tool.get("maturity") != "stable":
+            item["advisory"] = True
+        out.append(item)
+    return out
+
+
+def bundled_parts(spec: dict[str, Any], package: dict[str, Any], inventory: dict[str, Any], tool_id: str) -> list[str] | None:
+    """Parts a selected bundled tool runs on, or None when the spec has no toolchain (legacy: whole scope)."""
+    if "toolchain" not in spec:
+        return None
+    _, tools = catalog_tools(spec)
+    entry = next((item for item in effective_toolchain(spec) if item.get("tool") == tool_id and item.get("package") == package["root"]), None)
+    if entry is None:
+        return []
+    return selected_parts(entry, tools[tool_id], inventory_parts(inventory).get(package["root"], []))
 
 
 # ---------------------------------------------------------------- spec validation
@@ -177,7 +537,7 @@ def _strings(value: Any, path: str = "") -> list[tuple[str, str]]:
     return []
 
 
-def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
+def validate_spec(spec: dict[str, Any], repo: Path, inventory: dict[str, Any] | None = None) -> list[str]:
     errors: list[str] = []
     if spec.get("schema") != SCHEMA:
         errors.append(f"schema: expected {SCHEMA}")
@@ -188,7 +548,7 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
         errors.append("skills_dir: outside the repository")
     packages = spec.get("packages")
     if not isinstance(packages, list) or not packages:
-        errors.append("packages: at least one supported package root required (record unsupported stacks in gaps)")
+        errors.append("packages: at least one package root required")
         packages = []
     unique(packages, "root", "packages", errors)
     for index, package in enumerate(packages):
@@ -197,8 +557,8 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
             continue
         check_path(repo, package.get("root"), f"{where}.root", errors, directory=True)
         for stack in package.get("stacks", []):
-            if stack not in SUPPORTED_STACKS:
-                errors.append(f"{where}.stacks: {stack} has no bundled analyzer; record it in gaps")
+            if stack not in KNOWN_STACKS:
+                errors.append(f"{where}.stacks: unknown stack {stack!r}")
         unique(package.get("scopes", []), "name", f"{where}.scopes", errors)
         for number, scope in enumerate(package.get("scopes", [])):
             swhere = f"{where}.scopes[{number}]"
@@ -262,26 +622,49 @@ def validate_spec(spec: dict[str, Any], repo: Path) -> list[str]:
     unique(spec.get("detectors", []), "id", "detectors", errors)
     for index, detector in enumerate(spec.get("detectors", [])):
         where = f"detectors[{index}]"
-        if require(detector, ["id", "command", "categories", "path", "fixtures"], where, errors):
+        required_keys = ["id", "command", "categories"] if isinstance(detector, dict) and detector.get("shared") else \
+            ["id", "command", "categories", "path", "fixtures"]
+        if require(detector, required_keys, where, errors):
             command = detector.get("command")
             if not isinstance(command, list) or not all(isinstance(arg, str) and arg for arg in command):
                 errors.append(f"{where}.command: argv list of strings required")
-            check_path(repo, detector.get("path"), f"{where}.path", errors)
+            fmt = detector.get("format", "csm")
+            if fmt not in ("csm", "sarif"):
+                errors.append(f"{where}.format: 'csm' or 'sarif' required")
+            if detector.get("path") is not None:
+                check_path(repo, detector.get("path"), f"{where}.path", errors)
             roots = {package.get("root") for package in packages if isinstance(package, dict)}
             for root in detector.get("packages", []):
                 if root not in roots:
                     errors.append(f"{where}.packages: {root} is not a listed package root")
-            fixtures = detector.get("fixtures", {})
-            if not isinstance(fixtures, dict) or not fixtures.get("positive") or not fixtures.get("negative"):
-                errors.append(f"{where}.fixtures: positive and negative fixtures required")
-            else:
-                for kind in ("positive", "negative"):
-                    for path in fixtures[kind]:
-                        check_path(repo, path, f"{where}.fixtures.{kind}", errors)
+            fixtures = detector.get("fixtures")
+            if fixtures is not None or not detector.get("shared"):
+                fixtures = fixtures if isinstance(fixtures, dict) else {}
+                if not fixtures.get("positive") or not fixtures.get("negative"):
+                    errors.append(f"{where}.fixtures: positive and negative fixtures required")
+                else:
+                    for kind in ("positive", "negative"):
+                        for path in fixtures[kind]:
+                            check_path(repo, path, f"{where}.fixtures.{kind}", errors)
     for index, gap in enumerate(spec.get("gaps", [])):
-        require(gap, ["area", "reason"], f"gaps[{index}]", errors)
+        if require(gap, ["area", "reason"], f"gaps[{index}]", errors) and gap.get("package") is not None:
+            if gap["package"] not in {package.get("root") for package in packages if isinstance(package, dict)}:
+                errors.append(f"gaps[{index}].package: {gap['package']} is not a listed package root")
+        if isinstance(gap, dict) and "not_applicable" in gap:
+            if not isinstance(gap["not_applicable"], bool):
+                errors.append(f"gaps[{index}].not_applicable: true or false required")
+            elif gap["not_applicable"] and not (gap.get("package") and gap.get("part")):
+                errors.append(f"gaps[{index}].not_applicable: name the package and part the area does not apply to")
     if not isinstance(spec.get("unknowns", []), list):
         errors.append("unknowns: list required")
+    if "toolchain" in spec and not errors:
+        if not isinstance(spec["toolchain"], list):
+            return errors + ["toolchain: list required"]
+        inventory = inventory if inventory is not None else discover(repo)
+        errors += validate_toolchain(spec, repo, inventory)
+        tool_ids = {entry.get("tool") for entry in spec["toolchain"] if isinstance(entry, dict)}
+        errors += [f"detectors: id {item['id']} collides with a toolchain tool" for item in spec.get("detectors", [])
+                   if isinstance(item, dict) and item.get("id") in tool_ids]
     return errors
 
 
@@ -368,12 +751,25 @@ def gap_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = None
     force-injected into SKILL.md, because the agent owns repo-specific gap selection and wording.
     """
     gaps: list[dict[str, Any]] = []
+    listed_map = {package["root"]: package for package in (spec or {}).get("packages", []) if isinstance(package, dict)}
     for item in inventory.get("unsupported", []):
         root, _, lang = item.partition(":")
         tokens = [t.lower() for t in (root, lang) if t and t != "."] or [item.lower()]
-        gaps.append({"area": f"stack {item}",
-                     "reason": "No bundled analyzer; use the repository's own tools or report unavailable coverage.",
-                     "match_tokens": tokens})
+        if spec is None or root not in listed_map or lang not in listed_map[root].get("stacks", []):
+            gaps.append({"area": f"stack {item}",
+                         "reason": "The runner has no built-in suite for this stack; list the package and select "
+                                   "catalog tools for its parts (discover lists candidates), or record the gap.",
+                         "match_tokens": tokens})
+        else:
+            pkg = listed_map[root]
+            if "toolchain" not in spec:
+                covered_cats = {cat for det in package_detectors(spec, pkg) for cat in det.get("categories", [])}
+                uncovered_cats = sorted({"static_safety", "dead_code"} - covered_cats)
+                if uncovered_cats:
+                    gaps.append({"area": f"checks in {root} ({lang})",
+                                 "reason": "No built-in suite covers this stack; select catalog tools or configure a "
+                                           f"native/SARIF detector, or record {', '.join(uncovered_cats)} gaps.",
+                                 "match_tokens": tokens})
     if spec is None and not inventory.get("packages"):
         gaps.append({"area": "package roots", "reason": "No package manifest found; select scopes manually.",
                      "match_tokens": ["package roots"]})
@@ -395,7 +791,7 @@ def gap_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = None
                      "match_tokens": ["skill"]})
     if spec is None:
         return gaps
-    listed = {package["root"] for package in spec.get("packages", [])}
+    listed = set(listed_map)
     for package in inventory.get("packages", []):
         if package["supported"] and package["root"] not in listed:
             gaps.append({"area": f"package {package['root']}",
@@ -406,10 +802,12 @@ def gap_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = None
     apis = data.get("query_apis", [])
     if apis or data.get("entrypoints"):
         for api in apis:
+            target_pkgs = [p for p in spec.get("packages", []) if not api.get("packages") or p["root"] in api["packages"]]
             if not api.get("descriptor"):
-                gaps.append({"area": f"data access: {api['name']}",
-                             "reason": "No descriptor; the bundled data-access detector does not analyze this query API.",
-                             "match_tokens": [api["name"].lower()]})
+                if not target_pkgs or any(not local_data_access_covered(spec, p) for p in target_pkgs):
+                    gaps.append({"area": f"data access: {api['name']}",
+                                 "reason": "No descriptor or local data-access detector analyzes this query API.",
+                                 "match_tokens": [api["name"].lower()]})
             else:
                 for root in api.get("packages", []):
                     pkg = next((p for p in spec.get("packages", []) if p["root"] == root), None)
@@ -445,7 +843,9 @@ def gap_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = None
 
 
 def unmentioned_gap_warnings(inventory: dict[str, Any], spec: dict[str, Any]) -> list[str]:
-    recorded_text = " ".join(f"{item.get('area', '')} {item.get('reason', '')}".lower() for item in spec.get("gaps", []))
+    # Structured per-area coverage gaps (with a package) answer the coverage table, not these repository-level candidates.
+    recorded_text = " ".join(f"{item.get('area', '')} {item.get('reason', '')}".lower() for item in spec.get("gaps", [])
+                             if not item.get("package"))
     warnings: list[str] = []
     for candidate in gap_candidates(inventory, spec):
         area = candidate["area"]
@@ -457,12 +857,22 @@ def unmentioned_gap_warnings(inventory: dict[str, Any], spec: dict[str, Any]) ->
     return warnings
 
 
-def package_detectors(spec: dict[str, Any], package: dict[str, Any]) -> list[dict[str, Any]]:
+def package_detectors(spec: dict[str, Any], package: dict[str, Any],
+                      inventory: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     detectors = [item for item in spec.get("detectors", []) if not item.get("packages") or package["root"] in item["packages"]]
     if query_descriptors(spec, package):
-        detectors.insert(0, {"id": "data-access", "shared": True, "categories": ["data_access"], "command": [
+        item: dict[str, Any] = {"id": "data-access", "shared": True, "categories": ["data_access"], "command": [
             "node", "{scripts}/data_access.cjs", "--repo", "{repo}", "--scope-file", "{scope_file}", "--out", "{out}",
-            "--query-apis", f"{{manifest_dir}}/{slug(package['root'])}.query-apis.json"]})
+            "--query-apis", f"{{manifest_dir}}/{slug(package['root'])}.query-apis.json"]}
+        parts = bundled_parts(spec, package, inventory, "data-access-descriptors") if inventory is not None else None
+        if parts:
+            item["parts"] = parts
+        detectors.insert(0, item)
+    if inventory is not None:
+        detectors += toolchain_detectors(spec, package, inventory)
+    elif any(entry.get("package") == package["root"] for entry in spec.get("toolchain", [])):
+        detectors += [{"id": entry["tool"], "categories": []} for entry in spec.get("toolchain", [])
+                      if entry.get("package") == package["root"] and (catalog_tools(spec)[1].get(entry["tool"]) or {}).get("run")]
     return detectors
 
 
@@ -555,6 +965,13 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
         "**Done when** each reported finding cites a location and evidence label, and the report states the status, "
         "freshness and coverage gaps for the reviewed scope.\n"
     )
+    all_stacks = {s for pkg in spec.get("packages", []) for s in pkg.get("stacks", [])}
+    req_parts = ["Python 3.10+"]
+    if JS_STACKS & all_stacks:
+        req_parts.append("Node.js with `typescript` resolvable from the package for the JS/TS adapters")
+    if "toolchain" in spec:
+        req_parts.append("the catalog tools in *Toolchain and coverage*, installed into this skill's `.tools/` folder")
+    req_parts.append("the repository's own or SARIF analyzers where commands use them")
     blocks["toolkit"] = (
         "## Toolkit\n\n"
         f"This skill is self-contained. `{child}/scripts/` holds its analyzers and `{child}/references/` its "
@@ -563,8 +980,7 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
         "repository root.\n\n"
         "Freshness (exit 0 fresh, 1 stale):\n\n"
         f"```bash\npython3 {child}/scripts/monitor_freshness.py --repo . --child {child}\n```\n\n"
-        "Requirements: Python 3.10+; Node.js with `typescript` resolvable from the package for the JS/TS adapters; "
-        "the repository's own analyzers where commands use them. Missing tools are reported as unavailable coverage.\n\n"
+        f"Requirements: {'; '.join(req_parts)}. Missing tools are reported as unavailable coverage.\n\n"
         "Result rules (status: first match wins):\n\n" + "\n".join(f"- {rule}" for rule in statuses) + "\n"
     )
     rows, setup = [], []
@@ -581,6 +997,7 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
         "for a before/after pair.\n\n" + table(["package root", "scope", "purpose", "command"], rows)
         + ("\nSetup and existing checks:\n\n" + "\n".join(setup) + "\n" if setup else "")
     )
+    blocks["toolchain"] = toolchain_block(spec, repo, inventory, child)
     analyzers = spec.get("analyzers", [])
     blocks["analyzers"] = "## Analyzer configuration\n\n" + (
         table(["analyzer", "config", "package", "use"],
@@ -633,21 +1050,36 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
               f"query-API descriptors for {', '.join(f'`{root}`' for root in shared_roots)}; non-test non-JS/TS source "
               "files or unmatched descriptors in a reviewed scope are reported as `partial`. It was fixture-tested in "
               "`code-smell-monitor` before it was copied.\n\n") if shared_roots else ""
+
+    def _det_source(item: dict[str, Any]) -> str:
+        base = f"`{item['path']}`" if item.get("path") else f"`{item['command'][0]}`"
+        return f"{base} (sarif)" if item.get("format") == "sarif" else base
+
+    def _det_fixtures(item: dict[str, Any]) -> str:
+        fix = item.get("fixtures")
+        if isinstance(fix, dict) and (fix.get("positive") or fix.get("negative")):
+            return f"{len(fix.get('positive', []))} positive / {len(fix.get('negative', []))} negative"
+        return "external tool"
+
     blocks["detectors"] = "## Local detectors\n\n" + shared + (
         "Scope commands pass the package's manifest with `--local-detectors`. Check them against their fixtures with "
         f"`python3 {child}/scripts/local_detectors.py --manifest {child}/detectors/<package>.json --base .`.\n\n"
         + table(["id", "categories", "packages", "source", "fixtures"],
-              [[item["id"], item["categories"], item.get("packages") or "all", f"`{item['path']}`",
-                f"{len(item['fixtures'].get('positive', []))} positive / {len(item['fixtures'].get('negative', []))} negative"]
+              [[item["id"], item["categories"], item.get("packages") or "all", _det_source(item), _det_fixtures(item)]
                for item in detectors])
         + "\nA local detector that fails or is missing makes coverage `incomplete`.\n"
         if detectors else "No project-local detectors.\n")
-    gaps = list(spec.get("gaps", []))
+    gaps = [gap for gap in spec.get("gaps", []) if not gap.get("not_applicable")]
+    not_applicable = [gap for gap in spec.get("gaps", []) if gap.get("not_applicable")]
     unknowns = spec.get("unknowns", [])
     blocks["coverage"] = "## Coverage gaps and unknowns\n\nCarry every entry touching the reviewed scope into the report.\n\n" + (
-        table(["area", "reason"], [[gap["area"], gap["reason"]] for gap in gaps])
+        table(["area", "reason"], [[gap["area"] + (f" ({gap['package']} / {gap['part']})" if gap.get("part") else ""), gap["reason"]]
+                                   for gap in gaps])
         if gaps else "No repository-specific coverage gaps recorded in spec; consult the Data access detector columns and per-scope runtime coverage status (`partial` / `incomplete` / `unavailable`) rather than treating unanalyzed stacks as clean.\n") + (
-        "\nUnknowns:\n\n" + "\n".join(f"- {item}" for item in unknowns) + "\n" if unknowns else "")
+        "\nUnknowns:\n\n" + "\n".join(f"- {item}" for item in unknowns) + "\n" if unknowns else "") + (
+        "\nNot applicable (the area has nothing to review in that part; report it as not applicable, not as a gap):\n\n"
+        + table(["package", "part", "area", "reason"], [[gap["package"], gap["part"], gap["area"], gap["reason"]] for gap in not_applicable])
+        if not_applicable else "")
     inputs = inputs_by_block(spec, repo)
     listed = sorted({path for paths in inputs.values() for path in paths})
     blocks["provenance"] = (
@@ -657,6 +1089,108 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
         + (f"Fingerprinted inputs ({len(listed)}): " + ", ".join(f"`{path}`" for path in listed) + "\n" if listed else "")
     )
     return blocks
+
+
+def toolchain_block(spec: dict[str, Any], repo: Path, inventory: dict[str, Any], child: str) -> str:
+    head = "## Toolchain and coverage\n\n"
+    if "toolchain" not in spec:
+        return head + ("This child predates the detector catalog: reviews run the runner's built-in suites only. "
+                       "Refresh it to select catalog tools per package part and record coverage per area.\n")
+    catalog, tools = catalog_tools(spec)
+    matrix = coverage_matrix(spec, inventory)
+    areas = list(catalog["areas"])
+    parts_by_root = inventory_parts(inventory)
+    rows = []
+    for package in spec["packages"]:
+        for part in parts_by_root.get(package["root"], []):
+            cells = []
+            for area in areas:
+                row = next((item for item in matrix if item["package"] == package["root"] and item["part"] == part["id"]
+                            and item["area"] == area), None)
+                cells.append("n/a" if row is None else ", ".join(row["tools"]) if row["tools"]
+                             else "awaiting decision" if row["pending_decision"]
+                             else "not applicable" if row["not_applicable"] else "gap" if row["gap"] else "**uncovered**")
+            libs = f" ({', '.join(part['libraries'])})" if part.get("libraries") else ""
+            rows.append([f"`{package['root']}`", f"{part['id']}{libs}", part["files"], *cells])
+    text = (head + "Each package is split into parts: frameworks from the detector catalog, or plain languages. Every "
+            "part and review area has a selected tool or a recorded gap (`gap`, see *Coverage gaps*); `n/a` areas do "
+            "not apply to that kind of part, and `not applicable` cells were judged empty for this repository. A tool runs only on the scope files of the parts it was selected for.\n\n"
+            + table(["package", "part", "files", *areas], rows))
+    used = sorted({entry["tool"] for entry in effective_toolchain(spec) if entry.get("tool") in tools}, key=lambda t: frameworks.rank(tools[t]))
+    tool_rows = []
+    for tool_id in used:
+        tool = tools[tool_id]
+        install = tool.get("install") or {}
+        how = install.get("method")
+        if how in ("npm", "pip", "go"):
+            how = f"{how} `{install['package']}@{install['version']}`"
+        elif how == "builtin":
+            nested = install.get("provision") or {}
+            how = f"runner {install.get('suite')} suite" + (f"; provision {nested['method']} `{nested['package']}@{nested['version']}`" if nested else "")
+        packages = sorted({entry["package"] for entry in effective_toolchain(spec) if entry.get("tool") == tool_id})
+        tool_rows.append([f"`{tool_id}`" + (" (local)" if tool.get("origin") == "local" else ""), tool.get("maturity"), how,
+                          ", ".join(tool["areas"]), ", ".join(f"`{root}`" for root in packages), tool.get("misses")])
+    text += "\nSelected tools:\n\n" + table(["tool", "maturity", "source", "areas", "packages", "misses"], tool_rows)
+    text += ("\n`experimental` and `starter` tools report advisory findings only. Install and verify the managed tools "
+             "once per checkout (nothing is added to the repository's own dependencies; `.tools/` is ignored by git):\n\n"
+             f"```bash\npython3 {child}/scripts/toolchain.py install\npython3 {child}/scripts/toolchain.py status\n```\n\n"
+             "A tool that is not installed is `unavailable` and one whose fixtures have not passed is `unverified`; "
+             "neither counts as coverage.\n")
+    local = spec.get("local_tools", [])
+    if local:
+        text += "\nTools added for this repository (not in the catalog), with the repository rule that allows each:\n\n" + table(
+            ["tool", "allowed by", "sources"], [[f"`{tool['id']}`", tool["policy"]["statement"], tool["policy"]["sources"]] for tool in local])
+    text += runtime_section(spec, tools, parts_by_root)
+    return text
+
+
+def runtime_section(spec: dict[str, Any], tools: dict[str, Any], parts_by_root: dict[str, list[dict[str, Any]]]) -> str:
+    """Runtime checks: pending decisions written for the human who must make them, then approved and declined ones."""
+    checks = [entry for entry in spec.get("runtime_checks", []) if isinstance(entry, dict) and entry.get("tool") in tools]
+    covered = {(entry["package"], entry["tool"]) for entry in checks}
+    unrecorded = sorted({(package["root"], row["tool"], row["part"]) for package in spec["packages"]
+                         for row in frameworks.runtime_suggestions(parts_by_root.get(package["root"], []), tools)
+                         if (package["root"], row["tool"]) not in covered})
+    text = ""
+    pending = [entry for entry in checks if entry.get("decision") == "pending"]
+    if pending:
+        text += ("\n### Decisions for a human\n\nThese checks need access the agent must not grant itself (a live database, "
+                 "or edits to test configuration). Reviews never run them, and the matching coverage cells read "
+                 "*awaiting decision* until a person decides. Agents: show each question to the user verbatim; do not "
+                 "answer it, and never ask for or store a credential.\n")
+        for entry in pending:
+            decision = tools[entry["tool"]].get("decision") or {}
+            parts = ", ".join(entry.get("parts") or [part["id"] for part in parts_by_root.get(entry["package"], [])
+                                                     if frameworks.applies(tools[entry["tool"]], part)])
+            fields = ", ".join(f"`{key}`" for key in ["decided_by", "decided_on", *decision.get("requires", [])])
+            text += (f"\n**`{entry['tool']}` for `{entry['package']}` ({parts})**\n\n"
+                     f"- Question: {decision.get('question')}\n- Reads: {decision.get('reads')}\n- Risks: {decision.get('risks')}\n"
+                     f"- If declined: {decision.get('if_declined', 'the area stays a coverage gap.')}\n"
+                     f"- To approve, set `decision: approved` and {fields} on this `runtime_checks` entry of the spec "
+                     "(`connection_env` is the *name* of an environment variable holding the connection string, never "
+                     "the string itself), then re-render. To decline, set `decision: declined`, `decided_by`, "
+                     "`decided_on` and `reason`.\n")
+    approved = [entry for entry in checks if entry.get("decision") == "approved"]
+    if approved:
+        text += "\nRuntime checks a person approved (run them by hand or in tests, never from scope commands):\n\n" + table(
+            ["tool", "package", "decided by", "on", "target", "connection env", "edited files"],
+            [[entry["tool"], entry["package"], entry.get("decided_by"), entry.get("decided_on"), entry.get("target", ""),
+              entry.get("connection_env", ""), entry.get("edits", [])] for entry in approved])
+        for entry in approved:
+            commands = tools[entry["tool"]].get("commands") or []
+            if commands:
+                env = entry.get("connection_env") or "CONNECTION_ENV"
+                text += (f"\n`{entry['tool']}` read-only commands (target: {entry.get('target', 'unspecified')}):\n\n```bash\n"
+                         + "\n".join(command.replace("${connection_env}", "${" + env + "}") for command in commands) + "\n```\n")
+    declined = [entry for entry in checks if entry.get("decision") == "declined"]
+    if declined:
+        text += "\nRuntime checks a person declined:\n\n" + table(
+            ["tool", "package", "decided by", "on", "reason"],
+            [[entry["tool"], entry["package"], entry.get("decided_by"), entry.get("decided_on"), entry.get("reason")] for entry in declined])
+    if unrecorded:
+        text += ("\nRuntime tools also apply to: " + ", ".join(f"`{tool}` ({root} / {part})" for root, tool, part in unrecorded)
+                 + ". Record one as a pending runtime check to put the question to a human.\n")
+    return text
 
 
 def compose_new(spec: dict[str, Any], blocks: dict[str, str]) -> str:
@@ -798,14 +1332,21 @@ def frontmatter_text(spec: dict[str, Any], existing: str) -> str:
     return "---\n" + "\n".join(out) + "\n---\n"
 
 
-def detector_manifests(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+MANIFEST_KEYS = ("id", "shared", "catalog", "format", "evidence_label", "command", "categories", "parts", "tool", "rules",
+                 "options", "advisory", "timeout", "fixtures")
+
+
+def detector_manifests(spec: dict[str, Any], inventory: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     manifests = {}
+    parts_order = {package["root"]: package.get("active_parts", []) for package in (inventory or {}).get("packages", [])}
     for package in spec["packages"]:
-        detectors = package_detectors(spec, package)
+        detectors = package_detectors(spec, package, inventory)
         if detectors:
-            manifests[f"{slug(package['root'])}.json"] = {"schema": "csm-detectors/1", "detectors": [
-                {key: item[key] for key in ("id", "shared", "command", "categories", "timeout", "fixtures") if key in item}
-                for item in detectors]}
+            manifest: dict[str, Any] = {"schema": "csm-detectors/1"}
+            if "toolchain" in spec:
+                manifest["parts_order"] = parts_order.get(package["root"], [])
+            manifest["detectors"] = [{key: item[key] for key in MANIFEST_KEYS if key in item} for item in detectors]
+            manifests[f"{slug(package['root'])}.json"] = manifest
         descriptors = query_descriptors(spec, package)
         if descriptors:
             manifests[f"{slug(package['root'])}.query-apis.json"] = descriptors
@@ -836,7 +1377,13 @@ def splice(text: str, blocks: dict[str, str], recorded: dict[str, str], overwrit
     text = re.sub(r"\n{3,}", "\n\n", MANAGED_RE.sub(replace, text))
     appended = [block for block in BLOCKS if block not in current.values()]
     for block in appended:
-        text = text.rstrip("\n") + f"\n\n<!-- csm:begin managed={block} -->\n{blocks[block]}<!-- csm:end managed={block} -->\n"
+        rendered = f"<!-- csm:begin managed={block} -->\n{blocks[block]}<!-- csm:end managed={block} -->"
+        later = [f"<!-- csm:begin managed={name} -->" for name in BLOCKS[BLOCKS.index(block) + 1:]]
+        anchor = next((marker for marker in later if marker in text), None)
+        if anchor:  # a block added by a newer generator goes to its place in document order
+            text = text.replace(anchor, rendered + "\n\n" + anchor, 1)
+        else:
+            text = text.rstrip("\n") + f"\n\n{rendered}\n"
     missing_manual = [block for block in MANUAL if f"<!-- csm:begin manual={block} -->" not in text]
     for block in missing_manual:
         text = text.rstrip("\n") + f"\n\n<!-- csm:begin manual={block} -->\n{MANUAL[block]}<!-- csm:end manual={block} -->\n"
@@ -844,12 +1391,12 @@ def splice(text: str, blocks: dict[str, str], recorded: dict[str, str], overwrit
 
 
 def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) -> dict[str, Any]:
-    errors = validate_spec(spec, repo)
-    if errors:
-        return {"status": "error", "errors": errors}
     version = upstream_version()
     target_rel = rel(target.resolve(), repo.resolve()) if target.resolve().is_relative_to(repo.resolve()) else None
     inventory = discover(repo, extra_skill_folders=(target_rel,) if target_rel else ())
+    errors = validate_spec(spec, repo, inventory)
+    if errors:
+        return {"status": "error", "errors": errors}
     blocks = render_blocks(spec, repo, version, inventory)
     skill_path, provenance_path = target / "SKILL.md", target / "provenance.json"
     recorded: dict[str, str] = {}
@@ -859,7 +1406,7 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
         previous = json.loads(provenance_path.read_text())
         recorded, previous_generated = previous.get("blocks", {}), previous.get("generated", [])
         previous_copies = previous.get("copied", {}).get("files", {})
-    copies = {name: source.read_bytes() for name, source in copied_sources().items()}
+    copies = {name: source.read_bytes() for name, source in copied_sources(spec).items()}
     edited_copies = sorted(name for name, digest in previous_copies.items()
                            if (target / name).is_file() and sha((target / name).read_bytes()) not in (digest, sha(copies.get(name, b"")))
                            and "copies" not in overwrite and "all" not in overwrite)
@@ -885,8 +1432,11 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
     skill_text = frontmatter_text(spec, existing) + "\n" + body.lstrip("\n")
     inputs = inputs_by_block(spec, repo)
     all_inputs = sorted({path for paths in inputs.values() for path in paths})
-    generated = {f"detectors/{name}": dumps(manifest) for name, manifest in detector_manifests(spec).items()}
-    generated[".gitignore"] = "__pycache__/\n"
+    generated = {f"detectors/{name}": dumps(manifest) for name, manifest in detector_manifests(spec, inventory).items()}
+    toolchain = toolchain_file(spec, repo)
+    if toolchain is not None:
+        generated["toolchain.json"] = dumps(toolchain)
+    generated[".gitignore"] = "__pycache__/\n.tools/\n"
     provenance = {
         "schema": SCHEMA, "generator": GENERATOR, "spec": spec,
         "copied": {"from": "code-smell-monitor", "contract": version,
@@ -937,8 +1487,9 @@ def stale(repo: Path, child: Path) -> dict[str, Any]:
     result = freshness(repo, child)
     if result["status"] == "error":
         return result
-    copied = load_provenance(child).get("copied", {})
-    current = {name: sha(source.read_bytes()) for name, source in copied_sources().items()}
+    prov = load_provenance(child)
+    copied = prov.get("copied", {})
+    current = {name: sha(source.read_bytes()) for name, source in copied_sources(prov.get("spec")).items()}
     differing = sorted(name for name in set(current) | set(copied.get("files", {}))
                        if current.get(name) != copied.get("files", {}).get(name))
     result["update_available"] = {"available": bool(differing), "copied_contract": copied.get("contract"),
@@ -1040,6 +1591,32 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
                 report = {"valid": False, "checks": [], "errors": [str(exc)]}
             fixtures += report["checks"]
             errors += [f"{manifest.name}: {error}" for error in report["errors"]]
+    if (child / "toolchain.json").is_file():
+        module = bundled("toolchain", child / "scripts") if (child / "scripts" / "toolchain.py").is_file() else None
+        if module is None:
+            errors.append("toolchain.json present but scripts/toolchain.py missing")
+        else:
+            state = module.status(child)
+            missing = [row["id"] for row in state["tools"] if row["installed"] is False]
+            unverified = [row["id"] for row in state["tools"] if row["installed"] and row["verified"] is False]
+            if missing:
+                warnings.append(f"catalog tools not installed (reviews report them unavailable): {', '.join(missing)}; "
+                                f"run python3 {child_rel or child}/scripts/toolchain.py install")
+            if run_fixtures and not missing:
+                report = module.verify(child)
+                errors += [f"toolchain: {error}" for error in report["errors"]]
+                fixtures += [{"detector": tool_id, **check} for tool_id, entry in report["tools"].items()
+                             for check in entry.get("checks", [])]
+            elif unverified:
+                warnings.append(f"catalog tools installed but not verified: {', '.join(unverified)}")
+    try:
+        recorded_spec = json.loads((child / "provenance.json").read_text(encoding="utf-8")).get("spec") or {}
+    except (OSError, json.JSONDecodeError):
+        recorded_spec = {}
+    pending = [f"{entry.get('tool')} ({entry.get('package')})" for entry in recorded_spec.get("runtime_checks", [])
+               if isinstance(entry, dict) and entry.get("decision") == "pending"]
+    if pending:
+        warnings.append(f"runtime checks awaiting a human decision (see *Decisions for a human* in SKILL.md): {', '.join(pending)}")
     result: dict[str, Any] = {"valid": not errors, "errors": errors, "warnings": warnings}
     if run_fixtures:
         result["fixture_checks"] = fixtures
@@ -1087,6 +1664,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "discover":
         inventory = {**discover(repo)}
         inventory["gap_candidates"] = gap_candidates(inventory)
+        inventory["catalog_candidates"] = catalog_candidates(inventory)
         if args.draft_spec:
             args.draft_spec.parent.mkdir(parents=True, exist_ok=True)
             args.draft_spec.write_text(dumps(draft_spec(inventory)))

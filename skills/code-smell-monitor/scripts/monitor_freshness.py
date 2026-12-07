@@ -23,6 +23,12 @@ from pathlib import Path
 from typing import Any
 
 sys.dont_write_bytecode = True  # never leave __pycache__ inside a child skill
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import frameworks as _frameworks  # copied next to this file in every child
+    _CATALOG: dict[str, Any] | None = _frameworks.load_catalog()
+except (ImportError, OSError, ValueError):  # a child rendered before the detector catalog existed
+    _frameworks, _CATALOG = None, None
 
 SCHEMA = "csm-child/1"
 INVENTORY_SCHEMA = "csm-inventory/1"
@@ -77,6 +83,9 @@ TEST_FILE_RE = re.compile(
     r"(^|/)(__tests__|__mocks__|test-support|tests?)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.(py|go)$"
 )
 SUPPORTED_STACKS = {"python", "javascript", "typescript"}
+KNOWN_STACKS = frozenset(
+    (set(MANIFESTS.values()) | {kind for _, kind in MANIFEST_PATTERNS} | set(EXTENSIONS.values())) - {"sql"}
+)
 ANALYZER_PATTERNS = [
     (re.compile(r"^(eslint\.config\.(js|cjs|mjs|ts)|\.eslintrc(\..+)?)$"), "eslint"),
     (re.compile(r"^tsconfig(\..+)?\.json$"), "tsc"),
@@ -90,8 +99,17 @@ ANALYZER_PATTERNS = [
     (re.compile(r"^\.flake8$"), "flake8"),
     (re.compile(r"^\.bandit$"), "bandit"),
     (re.compile(r"^\.gitleaks\.toml$"), "gitleaks"),
+    (re.compile(r"^sgconfig\.ya?ml$"), "ast-grep"),
+    (re.compile(r"^\.?opengrep\.ya?ml$"), "opengrep"),
     (re.compile(r"^\.?semgrep\.ya?ml$"), "semgrep"),
     (re.compile(r"^\.golangci\.ya?ml$"), "golangci-lint"),
+    (re.compile(r"^\.?clippy\.toml$"), "clippy"),
+    (re.compile(r"^\.clang-tidy$"), "clang-tidy"),
+    (re.compile(r"^\.rubocop\.ya?ml$"), "rubocop"),
+    (re.compile(r"^phpstan(\.dist)?\.neon$"), "phpstan"),
+    (re.compile(r"^pmd\.xml$"), "pmd"),
+    (re.compile(r"^checkstyle\.xml$"), "checkstyle"),
+    (re.compile(r"^detekt\.ya?ml$"), "detekt"),
     (re.compile(r"^\.pre-commit-config\.yaml$"), "pre-commit"),
     (re.compile(r"^sonar-project\.properties$"), "sonar"),
 ]
@@ -318,6 +336,7 @@ def discover(repo: Path, extra_skill_folders: tuple[str, ...] = ()) -> dict[str,
         stacks = {kind for name in manifests for kind in [manifest_kind(name)] if kind}
         counts: dict[str, int] = {}
         test_counts: dict[str, int] = {}
+        prod_files: list[str] = []
         for item in files:
             suffix = Path(item).suffix
             if suffix in TYPE_STUB_EXTENSIONS or suffix in AUXILIARY_SCRIPT_EXTENSIONS:
@@ -329,6 +348,7 @@ def discover(repo: Path, extra_skill_folders: tuple[str, ...] = ()) -> dict[str,
                     test_counts[kind] = test_counts.get(kind, 0) + 1
                 else:
                     counts[kind] = counts.get(kind, 0) + 1
+                    prod_files.append(rel_in_pkg)
         stacks |= {kind for kind, count in counts.items() if kind != "sql" and count}
         if (base / "tsconfig.json").is_file():
             stacks.add("typescript")
@@ -348,6 +368,9 @@ def discover(repo: Path, extra_skill_folders: tuple[str, ...] = ()) -> dict[str,
         }
         if test_counts:
             pkg_entry["test_file_counts"] = test_counts
+        if _frameworks is not None and _CATALOG is not None:
+            detected = _frameworks.detect(base, prod_files, _CATALOG)
+            pkg_entry["active_parts"], pkg_entry["parts"] = detected["active_parts"], detected["parts"]
         packages.append(pkg_entry)
     analyzers = []
     for item, name in names.items():
@@ -365,6 +388,10 @@ def discover(repo: Path, extra_skill_folders: tuple[str, ...] = ()) -> dict[str,
             for key, candidate in PACKAGE_JSON_TOOLS.items():
                 if isinstance(manifest, dict) and key in manifest:
                     analyzers.append({"path": item, "analyzer": candidate, "package": owning_root(item, roots)})
+        elif tool is None and name == "Cargo.toml":
+            text = (repo / item).read_text(errors="replace")
+            if "[lints" in text or "[workspace.lints" in text:
+                analyzers.append({"path": item, "analyzer": "clippy", "package": owning_root(item, roots)})
         elif tool:
             analyzers.append({"path": item, "analyzer": tool, "package": owning_root(item, roots)})
     unowned: dict[str, dict[str, Any]] = {}
@@ -433,6 +460,8 @@ def discovery_digest(inventory: dict[str, Any]) -> dict[str, Any]:
         "governing_docs": inventory.get("governing_doc_hashes", {}),
         "unowned_sources": {kind: entry["dirs"] for kind, entry in inventory.get("unowned_sources", {}).items()},
         "top_level_source_dirs": inventory.get("top_level_source_dirs", []),
+        "parts": {package["root"]: sorted(f"{part['id']}[{','.join(part.get('libraries', []))}]" for part in package.get("parts", []))
+                  for package in inventory["packages"] if "parts" in package},
     }
 
 
@@ -470,6 +499,8 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
     stacks = {root: stack for root, stack in after.get("stacks", {}).items() if before.get("stacks", {}).get(root, stack) != stack}
     if stacks:
         structure["stacks"] = stacks
+    if "parts" in before and before["parts"] != after.get("parts"):
+        structure["parts"] = {"before": before["parts"], "after": after.get("parts")}
     if "package_roots" in structure or "stacks" in structure or "top_level_source_dirs" in structure:
         affected |= {"packages", "coverage"}
     if "analyzer_configs" in structure:
@@ -478,6 +509,8 @@ def freshness(repo: Path, child: Path) -> dict[str, Any]:
         affected |= {"constraints"}
     if "unowned_sources" in structure:
         affected |= {"coverage"}
+    if "parts" in structure:
+        affected |= {"toolchain", "coverage"}
     _, body = read_frontmatter((child / "SKILL.md").read_text()) if (child / "SKILL.md").is_file() else ({}, "")
     recorded = provenance.get("blocks", {})
     edited = sorted(match.group(1) for match in MANAGED_RE.finditer(body)

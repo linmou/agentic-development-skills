@@ -3,7 +3,7 @@ name: code-smell-monitor
 description: Meta-skill that generates and maintains a repository-owned code smell monitoring skill, and runs objective, scoped code quality analysis with shared analyzers. Use to bootstrap, refresh or run a repo-specific monitor, or for scoped tool-based analysis of complexity, duplication, dead or production-unused code, redundant implementations and execution paths, data-access smells, dependency coupling, static safety, security, dependency health or maintainability.
 ---
 
-<!-- Updated 2026-11-30; base commit 10e2b51: meta-skill modes, child skill generation and refresh, local detectors (issue #28). -->
+<!-- Updated 2026-12-07: detector catalog, per-part toolchain selection, isolated tool installs and coverage enforcement (issue #37). -->
 
 # Code Smell Monitor
 
@@ -11,7 +11,14 @@ description: Meta-skill that generates and maintains a repository-owned code sme
 
 This is a **meta-skill**. Its main product is a **child skill**: a repository-owned `SKILL.md` that records one repository's package roots, review commands, rule selection, governing constraints, data-access paths, local detectors, exceptions and provenance. Later reviews run the child and skip repository discovery.
 
-Each child is **self-contained**. Bootstrap and refresh copy the analyzers and interpretation guides the child runs into its own `scripts/` and `references/`, and record their hashes. A child never calls, links to or requires this skill; it names this skill only as where its refresh comes from. This skill remains the source of those analyzers, the evidence and coverage semantics, and the versioned call contract.
+Each child is **self-contained** and picks its tools from what the repository contains:
+1. **Parts.** `discover` splits each package into parts: frameworks found by paths and dependencies (for example Supabase edge functions, SQL migrations, React), or else plain languages. Libraries such as database clients attach to the parts that use them.
+2. **Catalog toolchain.** For each package, part and review area, the agent selects tools from the detector catalog (`catalog/catalog.json`) into the spec's `toolchain`. Every cell needs a selected tool, a detector or a written gap; `validate` enforces this. The child's `scripts/toolchain.py install` installs pinned tools into its own git-ignored `.tools/` folder (never into the repository's manifests) and verifies each one against its fixtures. See [catalog.md](references/catalog.md).
+3. **Repository enrichment.** The agent maps repository-specific query APIs, boundaries and governing decisions into `csm-query-apis/1` descriptors, extends starter rule sets (`ast-grep` emitting SARIF), or writes fixture-tested detectors under `detectors/`. It may add tools the catalog lacks only as `local_tools` backed by the repository's own rules. Runtime detectors that edit test configuration need the user's approval first.
+
+Only the scripts and guides the child's toolchain uses are copied into it.
+
+A child never calls, links to or requires this skill; it names this skill only as where its refresh comes from. This skill remains the source of those analyzers, the evidence and coverage semantics, and the versioned call contract.
 
 Scripts own the **predictable mechanics**: deterministic repository inventory and reference hints (`discover`), managed-block rendering and ownership protection (`render`), self-contained input and structural freshness checks (`monitor_freshness.py`), core self-containment validation (`validate`), factual detector-capability columns, and honest runtime coverage statuses (`partial`, `incomplete`, `unavailable`). The agent owns **repository-specific judgment**: deciding scopes, evaluating authority of governing docs, selecting rules, and writing concise, repository-specific coverage `gaps` and `unknowns` in the spec.
 
@@ -40,7 +47,7 @@ Open `<skills dir>/<repo>-code-smell-monitor/SKILL.md` and follow its *Review wo
 
 Follow [bootstrap.md](references/bootstrap.md). The child format is defined in [child-skill-spec.md](references/child-skill-spec.md). Bootstrap needs no user-authored requirements manifest and writes only inside the child directory.
 
-**Done when** `child_skill.py validate` passes, one child scope command has run with a recorded status, and every coverage gap is listed in the child.
+**Done when** `child_skill.py validate` passes, the child's `toolchain.py install` verifies every selected tool, one child scope command has run with a recorded status, and every coverage gap is listed in the child.
 
 ### Refresh
 
@@ -56,10 +63,12 @@ Run [review-workflow.md](references/review-workflow.md) directly on the smallest
 
 | Script | Role |
 |---|---|
-| `scripts/code_smell_monitor.py` | Versioned runner: lint, complexity, duplication, dead code, security, architecture and behavioral redundancy, with explicit coverage. |
-| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run` for read-only), `spec`, `stale` (child freshness plus `update_available`), `validate` (`--run-fixtures`, self-containment). |
-| `scripts/monitor_freshness.py` | Repository inventory and the freshness check; copied into every child. |
-| `scripts/local_detectors.py` | Runs a child's project-local detectors (`--local-detectors`) with shared coverage semantics, and checks them against positive and negative fixtures. |
+| `scripts/code_smell_monitor.py` | Versioned runner: builtin Python and JS/TS suites (each only when the scope holds that language's files), `gitleaks`, architecture and behavioral redundancy, catalog and local detectors, with explicit coverage. |
+| `scripts/frameworks.py`, `catalog/` | Detector catalog: framework and part detection, tool applicability and ranking, catalog validation. |
+| `scripts/toolchain.py` | Installs the child's selected tools into `.tools/` and verifies them against fixtures (`install`, `verify`, `status`; `--catalog` tests every catalog tool). |
+| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run`, toolchain-selective copies), `spec`, `stale` (child freshness plus `update_available`), `validate` (`--run-fixtures`, self-containment). |
+| `scripts/monitor_freshness.py` | Polyglot repository inventory and the freshness check; copied into every child. |
+| `scripts/local_detectors.py` | Runs a child's stack, SARIF 2.1.0 (`"format": "sarif"`, `{scope_paths}`) and project-local detectors (`--local-detectors`) with shared coverage semantics, and checks local rules against positive and negative fixtures. |
 | `scripts/focused_redundancy.py`, `compact_redundancy.py` | Bounded evidence pages for redundancy reviews. |
 | `scripts/data_access.cjs` | Descriptor-driven data-access candidates (unbounded reads, client-side pagination, over-fetching, N+1, repeated reads); see [data-access-review.md](references/data-access-review.md). |
 | `scripts/behavioral_redundancy.cjs`, `source_inventory.cjs` | TypeScript compiler-API execution and source-navigation adapters. |

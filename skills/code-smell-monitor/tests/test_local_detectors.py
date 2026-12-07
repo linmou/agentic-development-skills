@@ -117,7 +117,7 @@ class LocalDetectorTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(summary["child_skill"], ".agents/skills/repo-code-smell-monitor")
         self.assertEqual(summary["local_detectors"], [{"name": "local:unbounded", "status": "findings",
-                                                       "categories": ["data_access"], "findings": 1,
+                                                       "categories": ["data_access"], "advisory": False, "findings": 1,
                                                        "raw": "raw/local_unbounded.json"}])
         self.assertEqual(summary["coverage"]["categories"]["data_access"], "covered")
         self.assertIn("unbounded_read", (out / "code_smell_report.md").read_text())
@@ -157,6 +157,83 @@ class LocalDetectorTests(unittest.TestCase):
         self.assertEqual(len(report["errors"]), 2)
         missing = dict(detector(), fixtures={"positive": ["fixtures/positive"]})
         self.assertFalse(local.check_fixtures(self.manifest(missing), self.root)["valid"])
+
+    def test_sarif_stdout_and_file_ingestion_codeflows_and_scope_paths(self):
+        sarif_emitter = self.manifest_dir / "sarif_rule.py"
+        sarif_emitter.write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "mode = sys.argv[1]\n"
+            "out_arg = sys.argv[2]\n"
+            "paths = sys.argv[3:]\n"
+            "results = []\n"
+            "for rel in paths:\n"
+            "    target = Path(rel)\n"
+            "    files = sorted(p for p in target.rglob('*') if p.is_file()) if target.is_dir() else [target]\n"
+            "    for f in files:\n"
+            "        for idx, line in enumerate(f.read_text().splitlines(), 1):\n"
+            "            if 'db.Query(' in line and 'for ' in f.read_text():\n"
+            "                results.append({\n"
+            "                    'ruleId': 'go-n-plus-one',\n"
+            "                    'level': 'warning',\n"
+            "                    'message': {'text': 'DB query inside loop'},\n"
+            "                    'locations': [{'physicalLocation': {\n"
+            "                        'artifactLocation': {'uri': 'file://' + str(f.resolve())},\n"
+            "                        'region': {'startLine': idx, 'startColumn': 5}\n"
+            "                    }}],\n"
+            "                    'codeFlows': [{'threadFlows': [{'locations': [\n"
+            "                        {'location': {'physicalLocation': {'artifactLocation': {'uri': f.as_posix()}, 'region': {'startLine': 1}},\n"
+            "                                      'message': {'text': 'loop entry'}}},\n"
+            "                        {'location': {'physicalLocation': {'artifactLocation': {'uri': f.as_posix()}, 'region': {'startLine': idx}},\n"
+            "                                      'message': {'text': 'query call'}}}\n"
+            "                    ]}]}]\n"
+            "                })\n"
+            "results.append({'ruleId': 'ignored-pass', 'kind': 'pass', 'message': {'text': 'ok'}})\n"
+            "results.append({'ruleId': 'suppressed-rule', 'level': 'warning', 'suppressions': [{'kind': 'inSource'}],\n"
+            "                'message': {'text': 'suppressed'}})\n"
+            "invocations = [{'executionSuccessful': mode != 'exec-error',\n"
+            "                'toolExecutionNotifications': (\n"
+            "                    [{'level': 'error', 'message': {'text': 'invalid rule yaml'}}] if mode == 'exec-error'\n"
+            "                    else [{'level': 'warning', 'message': {'text': 'skipped syntax error'},\n"
+            "                           'locations': [{'physicalLocation': {'artifactLocation': {'uri': 'bad.go'}}}]}] if mode == 'partial'\n"
+            "                    else [])}]\n"
+            "doc = {'version': '2.1.0', 'runs': [{'tool': {'driver': {'name': 'ast-grep'}}, 'invocations': invocations,\n"
+            "                                     'results': [] if mode == 'exec-error' else results}]}\n"
+            "if out_arg != '-':\n"
+            "    Path(out_arg).write_text(json.dumps(doc))\n"
+            "else:\n"
+            "    print(json.dumps(doc))\n"
+        )
+        (self.repo / "pkg/a").mkdir(parents=True)
+        (self.repo / "pkg/b").mkdir(parents=True)
+        (self.repo / "pkg/a/bad.go").write_text("for _, id := range ids {\n    db.Query(id)\n}\n")
+        (self.repo / "pkg/b/good.go").write_text("db.QueryBatch(ids)\n")
+        stdout_det = {"id": "sg-stdout", "categories": ["data_access"], "format": "sarif",
+                      "command": [sys.executable, "{manifest_dir}/sarif_rule.py", "ok", "-", "{scope_paths}"]}
+        file_det = {"id": "golangci", "categories": ["static_safety"], "format": "sarif", "evidence_label": "configured",
+                    "command": [sys.executable, "{manifest_dir}/sarif_rule.py", "ok", "{out}", "{scope_paths}"]}
+        partial_det = {"id": "sg-partial", "categories": ["data_access"], "format": "sarif",
+                       "command": [sys.executable, "{manifest_dir}/sarif_rule.py", "partial", "-", "{scope_paths}"]}
+        err_det = {"id": "sg-err", "categories": ["data_access"], "format": "sarif",
+                   "command": [sys.executable, "{manifest_dir}/sarif_rule.py", "exec-error", "-", "{scope_paths}"]}
+        raw = self.root / "raw_sarif"
+        items = local.run(self.manifest(stdout_det, file_det, partial_det, err_det), self.repo, ["pkg/a", "pkg/b"], raw)
+        by_name = {item["name"]: item for item in items}
+        self.assertEqual(by_name["local:sg-stdout"]["status"], "findings")
+        finding = by_name["local:sg-stdout"]["result"]["findings"][0]
+        self.assertEqual((finding["rule_id"], finding["file"], finding["line"], finding["evidence_label"]),
+                         ("go-n-plus-one", "pkg/a/bad.go", 2, "static_risk"))
+        self.assertEqual(len(finding["code_flows"][0]), 2)
+        self.assertTrue((raw / "local_sg-stdout.sarif.json").is_file())
+        self.assertEqual(by_name["local:golangci"]["status"], "findings")
+        self.assertEqual(by_name["local:golangci"]["result"]["findings"][0]["evidence_label"], "configured")
+        clean_only = local.run(self.manifest(stdout_det), self.repo, ["pkg/b"], raw)[0]
+        self.assertEqual(clean_only["status"], "clean")
+        self.assertEqual(by_name["local:sg-partial"]["status"], "partial")
+        self.assertEqual(by_name["local:sg-err"]["status"], "failed")
+        with_fixtures = {**stdout_det, "fixtures": {"positive": ["repo/pkg/a"], "negative": ["repo/pkg/b"]}}
+        fix_report = local.check_fixtures(self.manifest(with_fixtures), self.root)
+        self.assertTrue(fix_report["valid"], fix_report)
 
 
 def typescript_available():

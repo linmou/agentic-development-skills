@@ -7,6 +7,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,32 @@ NODE_NPX_PACKAGES = {
 
 PY_EXTENSIONS = {".py"}
 JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+OTHER_STACK_EXTENSIONS = {
+    ".go": "go", ".rs": "rust", ".java": "java", ".kt": "kotlin",
+    ".rb": "ruby", ".php": "php", ".cs": "csharp", ".swift": "swift",
+    ".dart": "dart", ".ex": "elixir", ".exs": "elixir", ".erl": "erlang",
+    ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".m": "objective-c", ".mm": "objective-c", ".scala": "scala", ".sc": "scala",
+    ".clj": "clojure", ".cljs": "clojure", ".hs": "haskell", ".lua": "lua",
+    ".r": "r", ".R": "r", ".jl": "julia", ".pl": "perl", ".pm": "perl",
+    ".fs": "fsharp", ".fsx": "fsharp", ".vb": "vbnet", ".zig": "zig",
+    ".nim": "nim", ".cr": "crystal", ".groovy": "groovy", ".ml": "ocaml", ".sol": "solidity",
+}
+OTHER_STACK_MANIFESTS = {
+    "go.mod": "go", "Cargo.toml": "rust", "pom.xml": "java", "build.gradle": "java",
+    "build.gradle.kts": "kotlin", "Gemfile": "ruby", "composer.json": "php",
+    "pubspec.yaml": "dart", "mix.exs": "elixir", "rebar.config": "erlang",
+    "CMakeLists.txt": "cpp", "meson.build": "c", "build.sbt": "scala",
+    "Package.swift": "swift", "stack.yaml": "haskell", "project.clj": "clojure",
+    "deps.edn": "clojure", "dune-project": "ocaml", "build.zig": "zig", "Project.toml": "julia",
+}
+OTHER_MANIFEST_PATTERNS = [
+    (re.compile(r".+\.csproj$"), "csharp"),
+    (re.compile(r".+\.fsproj$"), "fsharp"),
+    (re.compile(r".+\.vbproj$"), "vbnet"),
+    (re.compile(r".+\.cabal$"), "haskell"),
+    (re.compile(r".+\.gemspec$"), "ruby"),
+]
 IGNORED_DIRS = {
     ".git",
     ".hg",
@@ -178,11 +205,25 @@ def git_changed_files(repo: Path) -> list[Path]:
 def detect_stack(repo: Path, files: list[Path]) -> dict[str, bool]:
     names = {path.name for path in repo.iterdir()} if repo.exists() else set()
     suffixes = {path.suffix for path in files}
-    return {
+    detected: dict[str, bool] = {
         "python": bool(PY_EXTENSIONS & suffixes) or bool({"pyproject.toml", "setup.py", "requirements.txt"} & names),
         "javascript": bool(JS_EXTENSIONS & suffixes) or "package.json" in names,
         "typescript": bool({".ts", ".tsx", ".mts", ".cts"} & suffixes) or "tsconfig.json" in names,
     }
+    other: set[str] = set()
+    for suffix in suffixes:
+        if suffix in OTHER_STACK_EXTENSIONS:
+            other.add(OTHER_STACK_EXTENSIONS[suffix])
+    for name in names:
+        if name in OTHER_STACK_MANIFESTS:
+            other.add(OTHER_STACK_MANIFESTS[name])
+        else:
+            for pattern, kind in OTHER_MANIFEST_PATTERNS:
+                if pattern.match(name):
+                    other.add(kind)
+    for kind in sorted(other):
+        detected[kind] = True
+    return detected
 
 
 def package_json(repo: Path) -> dict[str, Any]:
@@ -385,6 +426,10 @@ def extract_headlines(raw_dir: Path) -> dict[str, Any]:
         blocks.sort(key=lambda item: item.get("complexity") or 0, reverse=True)
         headlines["highest_complexity"] = blocks[:10]
 
+    jscpd_report = load_json(raw_dir / "jscpd_report" / "jscpd-report.json")
+    if isinstance(jscpd_report, dict) and isinstance(jscpd_report.get("duplicates"), list):
+        headlines["jscpd_clones"] = len(jscpd_report["duplicates"])
+
     bandit = load_json(raw_dir / "bandit.json")
     if isinstance(bandit, dict):
         findings = bandit.get("results", [])
@@ -500,7 +545,7 @@ def top_counts(values: Any) -> list[dict[str, Any]]:
 
 FINDINGS_CODES = {
     "ruff": {1}, "vulture": {3}, "bandit": {1}, "mypy": {1},
-    "package_lint": {1}, "eslint": {1}, "knip_dead_code": {1}, "knip_production": {1},
+    "package_lint": {1}, "eslint": {1}, "jscpd": {1}, "knip_dead_code": {1}, "knip_production": {1},
     "depcheck": {1}, "package_audit": {1}, "package_typecheck": {1},
     "tsc_no_emit": {1}, "gitleaks": {1},
 }
@@ -533,6 +578,11 @@ def detector_status(item: dict[str, Any], raw: Path) -> str:
         return "failed"
     if name in JSON_RESULTS and load_json(raw / (name + ".json")) is None:
         return "failed"
+    if name == "jscpd":
+        jscpd_data = load_json(raw / "jscpd_report" / "jscpd-report.json")
+        if isinstance(jscpd_data, dict) and isinstance(jscpd_data.get("duplicates"), list):
+            return "findings" if (code or jscpd_data["duplicates"]) else "clean"
+        return "findings" if code else "clean"
     if name == "behavioral_redundancy":
         result = load_json(raw / "behavioral_redundancy.json")
         if not isinstance(result, dict) or result.get("status") == "failed":
@@ -550,6 +600,8 @@ def detector_status(item: dict[str, Any], raw: Path) -> str:
 def coverage_status(results: list[dict[str, Any]]) -> dict[str, Any]:
     categories: dict[str, list[str]] = {}
     for result in results:
+        if result["status"] == "not_applicable":
+            continue  # a catalog tool whose parts have no file in this scope
         for cat in result.get("categories") or CATEGORIES.get(result["name"], ()):
             categories.setdefault(cat, []).append(result["status"])
     out = {}
@@ -558,7 +610,7 @@ def coverage_status(results: list[dict[str, Any]]) -> dict[str, Any]:
         out[cat] = (
             "covered" if covered == len(statuses) else
             "partial" if covered or "partial" in statuses else
-            "unavailable" if all(v == "unavailable" for v in statuses) else "failed"
+            "unavailable" if all(v in ("unavailable", "unverified") for v in statuses) else "failed"
         )
     return {"complete": bool(out) and all(v == "covered" for v in out.values()),
             "categories": out}
@@ -724,6 +776,18 @@ def analyze_architecture(repo: Path, raw: Path, stack: dict[str, bool],
             python['error'] = str(exc)
         (raw / 'architecture_python_summary.json').write_text(json.dumps(python, indent=2), encoding='utf-8')
         adapters.append(python)
+    for extra in sorted(k for k, v in stack.items() if v and k not in ('python', 'javascript', 'typescript')):
+        adapters.append({
+            'detector': f'{extra}-architecture',
+            'analysis_scope': 'repository',
+            'status': 'unavailable',
+            'findings': [],
+            'graph': None,
+            'enforced_violations': 0,
+            'limitations': [
+                f'No bundled architecture graph adapter for {extra}; configure a SARIF or local architecture detector in --local-detectors.'
+            ],
+        })
     statuses = [a['status'] for a in adapters]
     status = ('covered' if statuses and all(s == 'covered' for s in statuses) else
               'partial' if any(s in ('covered', 'partial') for s in statuses) else
@@ -809,17 +873,28 @@ def main() -> int:
     scope_args = relative_args(repo, scoped_paths)
     py_paths = relative_args(repo, [path for path in scoped_paths if path.is_dir() or path.suffix in PY_EXTENSIONS])
     js_paths = relative_args(repo, [path for path in scoped_paths if path.is_dir() or path.suffix in JS_EXTENSIONS])
+    has_py_files = any(path.suffix in PY_EXTENSIONS for path in files)
+    has_js_files = any(path.suffix in JS_EXTENSIONS for path in files)
+    # Catalog tools a child installed (toolchain.py) are also visible to the built-in suites, e.g. gitleaks. A child runs
+    # its own copy of this script, so its .tools/ sits next to scripts/; a manifest passed in names its child too.
+    tools_dirs = [Path(__file__).resolve().parent.parent / ".tools"]
+    if args.local_detectors:
+        tools_dirs.insert(0, args.local_detectors.resolve().parent.parent / ".tools")
+    extra = list(dict.fromkeys(str(folder / sub) for folder in tools_dirs
+                               for sub in ("npm/node_modules/.bin", "py/bin", "go/bin") if (folder / sub).is_dir()))
+    if extra:
+        os.environ["PATH"] = os.pathsep.join([*extra, os.environ.get("PATH", "")])
 
     install_results: list[dict[str, Any]] = []
     results: list[dict[str, Any]] = []
 
-    if not args.architecture_only and stack["python"] and py_paths:
+    if not args.architecture_only and stack["python"] and py_paths and has_py_files:
         py_install_results, py_results = run_python_checks(repo, py_paths, raw_dir, args.install)
         install_results.extend(py_install_results)
         results.extend(py_results)
-    if not args.architecture_only and stack["javascript"]:
+    if not args.architecture_only and stack["javascript"] and has_js_files:
         results.extend(run_js_checks(repo, js_paths, raw_dir, stack["typescript"], args.install))
-    if not args.architecture_only and (stack["javascript"] or stack["python"]):
+    if not args.architecture_only and any(stack.values()):
         results.append(run_secret_check(repo, raw_dir))
     if local_detectors is not None and not args.architecture_only:
         results.extend(local_detectors.run(args.local_detectors.resolve(), repo, scope_args, raw_dir))
@@ -861,6 +936,7 @@ def main() -> int:
         "requirement_interpretation": interpretation,
         "local_detectors": [
             {"name": item["name"], "status": item["status"], "categories": item["categories"],
+             "advisory": bool(item.get("advisory")),
              "findings": len((item.get("result") or {}).get("findings") or []),
              "raw": f"raw/{item['name'].replace(':', '_')}.json"}
             for item in results if item.get("local")

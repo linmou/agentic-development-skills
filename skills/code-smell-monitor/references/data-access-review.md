@@ -45,10 +45,22 @@ Findings in test files (`__tests__`, `__mocks__`, `test-support`, `test(s)/`, `*
 - `static_risk` (default): the code can issue this query shape. It says nothing about executed queries, row counts or scans.
 - `observed`: a finding whose file, line and kind match a cited observation from an existing trace, query log, profiler export or query plan. Cite the source path in the report.
 
+Query cost inside SQL itself (functions, RLS policies, views) needs a live database. The catalog's `postgres-live-query-review` runtime tool is drafted as a pending `runtime_checks` decision for a human ([catalog.md](catalog.md#runtime-detectors)). Until someone approves it, report SQL data access as awaiting a decision, not as clean. Plans and statistics it produces can be cited as `observations`.
+
 Never write that a page load ran N full-table scans unless an observation shows it. Performance, load and regression testing belong to the testing system. This review only reads existing evidence.
 
 ## Coverage
 
 Missing TypeScript → `unavailable`. Parse errors or a file limit → `partial`. A descriptor that matches no call in the package → `partial`, listed in `omissions.unmatched_apis`. Non-test source the detector cannot read inside the scope → `partial`, counted in `omissions.unanalyzed_languages`. That covers other languages (Python, Go, Ruby, Java, …) and component formats (`.vue`, `.svelte`, `.astro`); `.pyi` stubs, shell helper scripts (`.sh`, `.bash`, `.zsh`, `.ps1`) and skill folders inside the scope are skipped because this detector reads plain JS/TS ASTs only. A failed or invalid descriptor → `failed`. Each makes the `data_access` category incomplete. Dynamic dispatch, wrappers outside the descriptors and unresolved imports hide reads; list them as gaps rather than reporting a clean scope.
 
-For a pattern the descriptors cannot express, add a project-local detector under the child skill's `detectors/`, with positive and negative fixtures under its `fixtures/`.
+In the catalog this detector is the tool `data-access-descriptors`. A package with a descriptor selects it automatically, so its coverage cells are filled. For libraries the descriptors cannot follow, the catalog may offer a starter SARIF rule set: `ast-grep-firestore` flags Firestore reads inside loops and collection reads without `.limit(`. Starter rules are advisory; extend them for the repository's own wrappers ([catalog.md](catalog.md)).
+
+For a pattern the JS/TS descriptors cannot express—or for **any non-JS/TS language** (Go, Python, Rust, Java, Ruby, C#, …)—author declarative [`ast-grep`](https://github.com/ast-grep/ast-grep) YAML rules (or `opengrep` rules / custom AST scripts) under the child skill's `detectors/` with `"format": "sarif"` and positive/negative fixtures under `fixtures/`:
+
+```json
+{"id": "go-query-in-loop", "categories": ["data_access"], "format": "sarif",
+ "path": ".agents/skills/<child>/detectors/go-query-in-loop.yml",
+ "command": ["ast-grep", "scan", "--rule", "{manifest_dir}/go-query-in-loop.yml", "--format", "sarif", "{scope_paths}"],
+ "fixtures": {"positive": [".agents/skills/<child>/fixtures/positive"],
+              "negative": [".agents/skills/<child>/fixtures/negative"]}}
+```
