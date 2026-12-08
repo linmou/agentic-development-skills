@@ -697,7 +697,9 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual(self.render()["status"], "ok")
         manifest = json.loads((detectors / "root.json").read_text())
         self.assertEqual(manifest["schema"], "csm-detectors/1")
-        self.assertFalse((detectors / "web.json").exists())
+        web = json.loads((detectors / "web.json").read_text())  # no detectors, but it carries the builtin selection
+        self.assertEqual(web["detectors"], [])
+        self.assertIn("js-eslint", [item["tool"] for item in web["builtin"]])
         text = (self.child / "SKILL.md").read_text()
         self.assertIn(f"--local-detectors {rel}/detectors/root.json", text)
         validation = child_skill.validate_child(self.repo, self.child, run_fixtures=True)
@@ -724,7 +726,8 @@ class ChildSkillTests(unittest.TestCase):
         detectors = self.child / "detectors"
         self.assertTrue({"web.json", "web.query-apis.json"} <= {path.name for path in detectors.iterdir()})
         self.spec["data_access"]["query_apis"][0]["packages"] = ["."]
-        self.assertEqual(self.render()["removed"], ["detectors/web.json", "detectors/web.query-apis.json"])
+        self.assertEqual(self.render()["removed"], ["detectors/web.query-apis.json"])
+        self.assertEqual([item["id"] for item in json.loads((detectors / "web.json").read_text())["detectors"]], [])
         self.spec["data_access"]["query_apis"][0]["packages"] = ["web"]
         self.render()
         manifest = json.loads((detectors / "web.json").read_text())["detectors"][0]

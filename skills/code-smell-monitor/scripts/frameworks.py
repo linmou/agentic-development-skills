@@ -25,6 +25,10 @@ MATURITY_RANK = {"stable": 0, "experimental": 1, "starter": 2}
 METHOD_RANK = {"builtin": 0, "bundled": 1}
 # Fields a human fills when approving a runtime check (see child_skill.validate_toolchain).
 DECISION_FIELDS = ("target", "connection_env", "edits")
+# The checks code_smell_monitor.py runs itself; each belongs to exactly one builtin catalog tool.
+BUILTIN_CHECKS = ("ruff", "radon_cc", "radon_mi", "vulture", "bandit", "mypy", "package_lint", "eslint", "jscpd",
+                  "knip_dead_code", "knip_production", "behavioral_redundancy", "madge_circular", "depcheck",
+                  "package_audit", "package_typecheck", "tsc_no_emit", "gitleaks")
 MANAGED_METHODS = ("npm", "pip", "go", "system")
 IMPORT_SCAN_LIMIT = 400  # files read per part when looking for library imports
 IMPORT_SCAN_BYTES = 65536
@@ -125,6 +129,10 @@ def validate_tools(tools: list[Any], catalog: dict[str, Any], base: Path | None 
                         for item in fixtures[kind]:
                             if not (base / item).exists():
                                 errors.append(f"{where}.fixtures.{kind}: {item} missing")
+        if method == "builtin":
+            checks = tool.get("checks")
+            if not isinstance(checks, list) or not checks or not set(checks) <= set(BUILTIN_CHECKS):
+                errors.append(f"{where}.checks: the runner checks this builtin tool owns, from {', '.join(BUILTIN_CHECKS)}")
         if method == "bundled" and tool.get("run"):
             if not tool.get("output"):
                 errors.append(f"{where}.output: required")

@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, cast
+from typing import Callable, Any, cast
 
 sys.dont_write_bytecode = True  # never leave __pycache__ inside a skill folder
 
@@ -273,19 +273,30 @@ def maybe_json_file(raw_dir: Path, name: str, result: dict[str, Any]) -> Any:
     return parsed
 
 
-def run_python_checks(repo: Path, paths: list[str], raw_dir: Path, install_mode: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+PathsFor = Callable[[str], "list[str] | None"]
+
+
+def all_checks(paths: list[str]) -> PathsFor:
+    """No child selection: every check runs on the whole (language-filtered) scope."""
+    return lambda _name: paths
+
+
+def run_python_checks(repo: Path, paths: list[str], raw_dir: Path, install_mode: str,
+                      paths_for: PathsFor | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    paths_for = paths_for or all_checks(paths)
     install_results: list[dict[str, Any]] = []
     if install_mode == "missing":
         install_results = install_python_tools(repo, list(PYTHON_TOOLS))
 
-    commands = [
-        ("ruff", ["ruff", "check", "--output-format", "json", *paths]),
-        ("radon_cc", ["radon", "cc", "-s", "-j", *paths]),
-        ("radon_mi", ["radon", "mi", "-j", *paths]),
-        ("vulture", ["vulture", *paths, "--min-confidence", "80"]),
-        ("bandit", ["bandit", "-q", "-r", *paths, "-f", "json"]),
-        ("mypy", ["mypy", *paths]),
+    templates: list[tuple[str, Callable[[list[str]], list[str]]]] = [
+        ("ruff", lambda p: ["ruff", "check", "--output-format", "json", *p]),
+        ("radon_cc", lambda p: ["radon", "cc", "-s", "-j", *p]),
+        ("radon_mi", lambda p: ["radon", "mi", "-j", *p]),
+        ("vulture", lambda p: ["vulture", *p, "--min-confidence", "80"]),
+        ("bandit", lambda p: ["bandit", "-q", "-r", *p, "-f", "json"]),
+        ("mypy", lambda p: ["mypy", *p]),
     ]
+    commands = [(name, build(selected)) for name, build in templates if (selected := paths_for(name))]
     results: list[dict[str, Any]] = []
     for name, cmd in commands:
         if not executable_exists(cmd[0]):
@@ -372,27 +383,37 @@ def jscpd_args(paths: list[str], raw_dir: Path) -> list[str]:
     ]
 
 
-def run_js_checks(repo: Path, paths: list[str], raw_dir: Path, has_typescript: bool, install_mode: str) -> list[dict[str, Any]]:
+def run_js_checks(repo: Path, paths: list[str], raw_dir: Path, has_typescript: bool, install_mode: str,
+                  paths_for: PathsFor | None = None) -> list[dict[str, Any]]:
+    """The JS/TS suite. `paths_for(check)` gives the scope paths a check may see (its parts' files when a child selected
+    it for some parts), or None/[] when the check must not run here."""
+    paths_for = paths_for or all_checks(paths)
     package = package_json(repo)
     scripts = package.get("scripts", {})
     scripts = scripts if isinstance(scripts, dict) else {}
 
     commands: list[tuple[str, list[str] | None, int]] = []
-    if "lint" in scripts:
+    if "lint" in scripts and paths_for("package_lint"):
         commands.append(("package_lint", run_node_script(repo, "lint"), 600))
-    if paths:
-        commands.append(("eslint", node_runner(repo, "eslint", ["--format", "json", *paths], install_mode), 600))
-        commands.append(("jscpd", node_runner(repo, "jscpd", jscpd_args(paths, raw_dir), install_mode), 600))
+    if selected := paths_for("eslint"):
+        commands.append(("eslint", node_runner(repo, "eslint", ["--format", "json", *selected], install_mode), 600))
+    if selected := paths_for("jscpd"):
+        commands.append(("jscpd", node_runner(repo, "jscpd", jscpd_args(selected, raw_dir), install_mode), 600))
+    if paths_for("knip_dead_code"):
         commands.append(("knip_dead_code", node_runner(repo, "knip", ["--reporter", "json"], install_mode), 600))
+    if paths_for("knip_production"):
         commands.append(("knip_production", node_runner(repo, "knip", ["--production", "--reporter", "json"], install_mode), 600))
-        commands.append(("madge_circular", node_runner(repo, "madge", ["--circular", "--json", *paths], install_mode), 600))
-    if paths:
+    if selected := paths_for("madge_circular"):
+        commands.append(("madge_circular", node_runner(repo, "madge", ["--circular", "--json", *selected], install_mode), 600))
+    if paths_for("behavioral_redundancy"):
         commands.append(("behavioral_redundancy", ["node", str(Path(__file__).with_name("behavioral_redundancy.cjs")), "--repo", str(repo)], 600))
-    commands.append(("depcheck", node_runner(repo, "depcheck", ["--json"], install_mode), 600))
-    commands.append(("package_audit", audit_command(repo), 600))
-    if "typecheck" in scripts:
+    if paths_for("depcheck"):
+        commands.append(("depcheck", node_runner(repo, "depcheck", ["--json"], install_mode), 600))
+    if paths_for("package_audit"):
+        commands.append(("package_audit", audit_command(repo), 600))
+    if "typecheck" in scripts and paths_for("package_typecheck"):
         commands.append(("package_typecheck", run_node_script(repo, "typecheck"), 600))
-    elif has_typescript:
+    elif has_typescript and paths_for("tsc_no_emit"):
         commands.append(("tsc_no_emit", node_runner(repo, "tsc", ["--noEmit"], install_mode), 600))
 
     results: list[dict[str, Any]] = []
@@ -609,6 +630,7 @@ def coverage_status(results: list[dict[str, Any]]) -> dict[str, Any]:
         covered = sum(status in ("clean", "findings") for status in statuses)
         out[cat] = (
             "covered" if covered == len(statuses) else
+            statuses[0] if not covered and len(set(statuses)) == 1 and statuses[0] in RUNTIME_STATUS.values() else
             "partial" if covered or "partial" in statuses else
             "unavailable" if all(v in ("unavailable", "unverified") for v in statuses) else "failed"
         )
@@ -830,6 +852,73 @@ def write_architecture_report(out: Path, architecture: dict[str, Any], interpret
         report.write('Unmapped findings: ' + json.dumps(interpretation['unmapped_findings']) + '\n')
 
 
+class BuiltinSelection:
+    """The builtin checks a child selected for one package (`builtin` in its detector manifest), each limited to the
+    package parts the check's tool was selected for."""
+
+    def __init__(self, entries: list[dict[str, Any]], parts_order: list[str], repo: Path, scope: list[str], ld: Any) -> None:
+        self.parts: dict[str, list[str] | None] = {}
+        for entry in entries:
+            for check in entry.get("checks", []):
+                previous = self.parts.get(check, [])
+                wanted = entry.get("parts")
+                self.parts[check] = None if wanted is None or previous is None else sorted({*previous, *wanted})
+        self.parts_order, self.repo, self.scope, self.ld = parts_order, repo, scope, ld
+        self._files: dict[tuple[str, ...], list[str]] = {}
+
+    def selected(self, check: str) -> bool:
+        return check in self.parts
+
+    def files(self, parts: list[str]) -> list[str]:
+        key = tuple(parts)
+        if key not in self._files:
+            self._files[key] = self.ld.filter_parts({"parts": parts}, self.scope, self.repo, self.parts_order)
+        return self._files[key]
+
+    def paths_for(self, suite_paths: list[str], extensions: set[str]) -> PathsFor:
+        def paths(check: str) -> list[str] | None:
+            if check not in self.parts:
+                return None
+            parts = self.parts[check]
+            if parts is None:
+                return suite_paths
+            return [item for item in self.files(parts) if Path(item).suffix in extensions] or None
+        return paths
+
+
+RUNTIME_STATUS = {"pending": "awaiting_decision", "approved": "run_separately"}
+
+
+def runtime_check_results(ld: Any, manifest_path: Path, repo: Path, scope: list[str]) -> list[dict[str, Any]]:
+    """Runtime checks never run in a scope command. A pending one is reported as `awaiting_decision` (a human has not
+    decided whether it may run) and an approved one as `run_separately`, for every scope holding files of its parts, so
+    a scope report never implies those areas were measured."""
+    manifest = ld.load_manifest(manifest_path)
+    out = []
+    for entry in manifest.get("runtime_checks") or []:
+        status = RUNTIME_STATUS.get(entry.get("decision"))
+        if status is None:
+            continue
+        if entry.get("parts") and not ld.filter_parts({"parts": entry["parts"]}, scope, repo, manifest.get("parts_order") or []):
+            continue
+        note = ("awaiting a human decision; see *Decisions for a human* in the child skill" if status == "awaiting_decision"
+                else "approved runtime check; run its commands from the child skill separately")
+        out.append({"name": f"runtime:{entry['tool']}", "local": True, "format": "runtime", "categories": list(entry.get("areas") or []),
+                    "advisory": False, "cmd": [], "exit_code": 0, "stdout": "", "stderr": note, "duration_seconds": 0.0,
+                    "timed_out": False, "status": status, "result": None})
+    return out
+
+
+def builtin_selection(ld: Any, manifest_path: Path | None, repo: Path, scope: list[str]) -> BuiltinSelection | None:
+    """None (run every builtin check) unless the child's manifest lists its selected builtin tools."""
+    if ld is None or manifest_path is None:
+        return None
+    manifest = ld.load_manifest(manifest_path)
+    if not isinstance(manifest.get("builtin"), list):
+        return None
+    return BuiltinSelection(manifest["builtin"], manifest.get("parts_order") or [], repo, scope, ld)
+
+
 def main() -> int:
     args = parse_args()
     args.architecture = args.architecture or args.architecture_only
@@ -888,16 +977,20 @@ def main() -> int:
     install_results: list[dict[str, Any]] = []
     results: list[dict[str, Any]] = []
 
+    selection = builtin_selection(local_detectors, args.local_detectors, repo, scope_args)
+    py_for = selection.paths_for(py_paths, PY_EXTENSIONS) if selection else None
+    js_for = selection.paths_for(js_paths, JS_EXTENSIONS) if selection else None
     if not args.architecture_only and stack["python"] and py_paths and has_py_files:
-        py_install_results, py_results = run_python_checks(repo, py_paths, raw_dir, args.install)
+        py_install_results, py_results = run_python_checks(repo, py_paths, raw_dir, args.install, py_for)
         install_results.extend(py_install_results)
         results.extend(py_results)
     if not args.architecture_only and stack["javascript"] and has_js_files:
-        results.extend(run_js_checks(repo, js_paths, raw_dir, stack["typescript"], args.install))
-    if not args.architecture_only and any(stack.values()):
+        results.extend(run_js_checks(repo, js_paths, raw_dir, stack["typescript"], args.install, js_for))
+    if not args.architecture_only and any(stack.values()) and (selection is None or selection.selected("gitleaks")):
         results.append(run_secret_check(repo, raw_dir))
     if local_detectors is not None and not args.architecture_only:
         results.extend(local_detectors.run(args.local_detectors.resolve(), repo, scope_args, raw_dir))
+        results.extend(runtime_check_results(local_detectors, args.local_detectors.resolve(), repo, scope_args))
     architecture = None
     interpretation = None
     if args.architecture:

@@ -20,6 +20,9 @@ Placeholders: {repo} package root, {scope_file} newline list of scope paths rela
 A command containing {file} runs once per scope file; the outputs reach the adapter as records separated by RECORD_SEP.
 
 Catalog tools (selected from the detector catalog, see frameworks.py) add:
+- top-level `runtime_checks`: `[{tool, decision: pending|approved, areas, parts?}]`, reported as `awaiting_decision` or
+  `run_separately` for scopes with files in those parts; they never run here.
+- top-level `builtin`: `[{tool, checks, parts?}]`, the runner's builtin checks a child selected (absent: all run).
 - `tool`: `{"id", "method", "bin", "version"}`. The executable is resolved from the child's `.tools/` folder
   (installed by `toolchain.py install`); a tool that is missing is `unavailable`, and one whose fixtures have not
   passed for that exact version is `unverified`. Neither counts as coverage.
@@ -90,6 +93,18 @@ def load_manifest(path: Path) -> dict[str, Any]:
         fmt = item.get("format", "csm")
         if fmt not in FORMATS:
             raise ValueError(f"detectors[{index}]: format must be one of {FORMATS}")
+    builtin = manifest.get("builtin")
+    if builtin is not None:
+        if not isinstance(builtin, list):
+            raise ValueError("builtin must be a list of {tool, checks, parts?}")
+        for index, item in enumerate(builtin):
+            if not isinstance(item, dict) or not isinstance(item.get("tool"), str) or not isinstance(item.get("checks"), list) \
+                    or not all(isinstance(check, str) for check in item["checks"]) \
+                    or ("parts" in item and not (isinstance(item["parts"], list) and all(isinstance(part, str) for part in item["parts"]))):
+                raise ValueError(f"builtin[{index}]: tool, checks (list of runner check names) and optional parts list required")
+    for index, item in enumerate(manifest.get("runtime_checks") or []):
+        if not isinstance(item, dict) or not isinstance(item.get("tool"), str) or item.get("decision") not in ("pending", "approved"):
+            raise ValueError(f"runtime_checks[{index}]: tool and decision (pending or approved) required")
     return manifest
 
 

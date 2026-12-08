@@ -212,13 +212,17 @@ def catalog_candidates(inventory: dict[str, Any], spec: dict[str, Any] | None = 
 
 
 def draft_toolchain(inventory: dict[str, Any]) -> list[dict[str, Any]]:
-    """The first stable candidate for every package, part and area; the agent reviews and edits it."""
+    """Every applicable builtin runner check (they cost no install), plus the first stable candidate for every package,
+    part and area still uncovered; the agent reviews and edits it."""
     catalog, tools = catalog_tools()
     chosen: dict[tuple[str, str], set[str]] = {}
     for row in catalog_candidates(inventory):
         usable = [tool for tool in row["tools"] if "query_api_descriptor" not in tools[tool].get("requires", [])]
+        builtin = [tool for tool in usable if (tools[tool].get("install") or {}).get("method") == "builtin"]
+        for tool in builtin:
+            chosen.setdefault((row["package"], tool), set()).add(row["part"])
         stable = [tool for tool in usable if tools[tool].get("maturity") == "stable"]
-        pick = (stable or usable or [None])[0]
+        pick = None if builtin else (stable or usable or [None])[0]
         if pick:
             chosen.setdefault((row["package"], pick), set()).add(row["part"])
     return [{"tool": tool, "package": root, "parts": sorted(parts)} for (root, tool), parts in sorted(chosen.items())]
@@ -887,7 +891,7 @@ def scope_request(spec: dict[str, Any], package: dict[str, Any], scope: dict[str
     request: dict[str, Any] = {"repo": root, "scope": paths, "install": "never", "out": report_dir(package, scope)}
     if package.get("architecture"):
         request["architecture"] = True
-    if package_detectors(spec, package):
+    if package_detectors(spec, package) or "toolchain" in spec:  # the manifest also carries the builtin selection
         request["local_detectors"] = manifest_path(spec, package)
     request["child_skill"] = f"{spec['skills_dir']}/{skill_name(spec)}"
     return request
@@ -1336,15 +1340,56 @@ MANIFEST_KEYS = ("id", "shared", "catalog", "format", "evidence_label", "command
                  "options", "advisory", "timeout", "fixtures")
 
 
+def builtin_entries(spec: dict[str, Any], package: dict[str, Any], inventory: dict[str, Any] | None) -> list[dict[str, Any]] | None:
+    """The runner checks of the builtin tools selected for one package, each with the parts it was selected for.
+    None for a child without a toolchain: the runner then runs every builtin check, as before the catalog."""
+    if "toolchain" not in spec:
+        return None
+    _, tools = catalog_tools(spec)
+    parts = inventory_parts(inventory).get(package["root"], []) if inventory is not None else None
+    out = []
+    for entry in effective_toolchain(spec):
+        tool = tools.get(entry.get("tool"))
+        if entry.get("package") != package["root"] or not tool or (tool.get("install") or {}).get("method") != "builtin":
+            continue
+        item: dict[str, Any] = {"tool": tool["id"], "checks": list(tool.get("checks") or [])}
+        if parts is not None:
+            item["parts"] = selected_parts(entry, tool, parts)
+        elif entry.get("parts"):
+            item["parts"] = list(entry["parts"])
+        out.append(item)
+    return sorted(out, key=lambda item: item["tool"])
+
+
+def manifest_runtime_checks(spec: dict[str, Any], package: dict[str, Any]) -> list[dict[str, Any]]:
+    """Pending and approved runtime checks of one package, so scope reports can say the area was not measured."""
+    _, tools = catalog_tools(spec)
+    out = []
+    for entry in spec.get("runtime_checks", []):
+        tool = tools.get(entry.get("tool")) if isinstance(entry, dict) else None
+        if not tool or entry.get("package") != package["root"] or entry.get("decision") not in ("pending", "approved"):
+            continue
+        item = {"tool": tool["id"], "decision": entry["decision"], "areas": list(tool["areas"])}
+        if entry.get("parts"):
+            item["parts"] = list(entry["parts"])
+        out.append(item)
+    return out
+
+
 def detector_manifests(spec: dict[str, Any], inventory: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     manifests = {}
     parts_order = {package["root"]: package.get("active_parts", []) for package in (inventory or {}).get("packages", [])}
     for package in spec["packages"]:
         detectors = package_detectors(spec, package, inventory)
-        if detectors:
+        builtin = builtin_entries(spec, package, inventory)
+        if detectors or builtin is not None:
             manifest: dict[str, Any] = {"schema": "csm-detectors/1"}
             if "toolchain" in spec:
                 manifest["parts_order"] = parts_order.get(package["root"], [])
+                manifest["builtin"] = builtin
+                runtime = manifest_runtime_checks(spec, package)
+                if runtime:
+                    manifest["runtime_checks"] = runtime
             manifest["detectors"] = [{key: item[key] for key in MANIFEST_KEYS if key in item} for item in detectors]
             manifests[f"{slug(package['root'])}.json"] = manifest
         descriptors = query_descriptors(spec, package)

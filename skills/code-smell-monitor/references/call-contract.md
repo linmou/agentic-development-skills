@@ -4,7 +4,7 @@
 
 ## Version
 
-`1.2.0`. [`../contract.json`](../contract.json) is the authoritative contract (fields, statuses, `rules`); this file explains it, and on conflict `contract.json` wins; callers declare `code-smell-monitor@^1.0.0` (or `^1.1.0` to send `local_detectors` or `child_skill`; `^1.2.0` for local detectors that run catalog tools). Add optional fields for compatible changes. Removing a field or status, or changing a status rule, is a new major version.
+`1.3.0`. [`../contract.json`](../contract.json) is the authoritative contract (fields, statuses, `rules`); this file explains it, and on conflict `contract.json` wins; callers declare `code-smell-monitor@^1.0.0` (or `^1.1.0` to send `local_detectors` or `child_skill`; `^1.2.0` for local detectors that run catalog tools; `^1.3.0` for builtin selection and runtime checks in manifests). Add optional fields for compatible changes. Removing a field or status, or changing a status rule, is a new major version.
 
 ## Request
 
