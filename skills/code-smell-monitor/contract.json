@@ -1,7 +1,7 @@
 {
   "contract_format": "skill-contract/1",
   "skill": "code-smell-monitor",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "capability": "Run scoped, tool-based code smell monitoring and report findings with explicit coverage.",
   "request": {
     "type": "object",
@@ -142,6 +142,10 @@
     {
       "version": "1.2.0",
       "note": "Local detectors may name a catalog tool installed in the child's .tools/ folder; a tool that is not installed counts as unavailable and one that has not passed its fixtures as unverified (both incomplete); a detector whose parts have no files in the scope is not_applicable. The Python and JS/TS suites run only on scopes containing their files; the hard-coded lizard baseline is removed (catalog tools replace it). Status rules unchanged."
+    },
+    {
+      "version": "1.3.0",
+      "note": "A local detector manifest may list `builtin` (the runner checks a child selected, each limited to package parts) and `runtime_checks`; without them every builtin check runs as before. Coverage categories may read awaiting_decision (a runtime check a human has not decided) or run_separately (an approved runtime check run outside scope commands); both make coverage incomplete. Status rules unchanged."
     }
   ]
 }

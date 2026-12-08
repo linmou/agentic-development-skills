@@ -52,7 +52,12 @@ Every package × part × area cell must have one of:
 
 A selected tool that is not installed reports `unavailable`, and one whose fixtures have not passed reports `unverified`; both leave coverage incomplete. A tool limited to parts that have no files in the scope reports `not_applicable`, which does not count against coverage.
 
-Builtin suites still run whole on any scope containing their language's files until their logic moves into catalog-style tools.
+Builtin tools are selected like any other tool. Each one names the runner `checks` it owns: for example, `js-knip` owns `knip_dead_code` and `knip_production`, and `js-depcheck` owns `depcheck` and `package_audit`. `render` writes the selected builtin tools and their parts into the package's detector manifest (`builtin`), and the runner then:
+- runs only the selected checks;
+- gives path-taking checks (ESLint, jscpd, madge, ruff, radon and the like) only the scope files of their parts, so ESLint can be kept off Deno edge functions while jscpd still covers them;
+- runs whole-package checks (knip, depcheck, package audit, tsc, behavioral redundancy) only when the scope holds files of their parts.
+
+Without a `builtin` list (direct contract calls, children from before the catalog), every builtin check runs as before. The draft spec selects every applicable builtin tool, because they need no install.
 
 ## SQL complexity
 

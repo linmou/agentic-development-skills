@@ -131,5 +131,79 @@ class MonitorRuntimeTests(unittest.TestCase):
             self.assertEqual(results.get("gitleaks"), "clean", results)
 
 
+    def test_child_selection_runs_only_selected_builtin_checks_on_their_parts(self):
+        """A manifest `builtin` list limits the JS suite: ESLint sees only the React part, jscpd sees React and the
+        edge functions, unselected checks (knip, madge, depcheck, audit, tsc, gitleaks) do not run at all."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            repo = root / "web"
+            log = root / "calls.log"
+            (repo / "node_modules/.bin").mkdir(parents=True)
+            for tool in ("eslint", "jscpd", "knip", "madge", "depcheck", "tsc"):
+                script = repo / "node_modules/.bin" / tool
+                script.write_text(f"#!/bin/sh\necho {tool} \"$@\" >> {log}\necho '[]'\n")
+                script.chmod(0o755)
+            (repo / "package.json").write_text(json.dumps({"dependencies": {"react": "18"}}))
+            (repo / "src").mkdir()
+            (repo / "src/App.tsx").write_text("export const App = () => null;\n")
+            (repo / "supabase/functions/api").mkdir(parents=True)
+            (repo / "supabase/functions/api/index.ts").write_text("Deno.serve(() => new Response());\n")
+            manifest = root / "child/detectors/web.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"schema": "csm-detectors/1", "parts_order": ["supabase-edge-functions", "react"],
+                                            "detectors": [], "builtin": [
+                {"tool": "js-eslint", "checks": ["eslint", "package_lint"], "parts": ["react"]},
+                {"tool": "js-jscpd", "checks": ["jscpd"], "parts": ["react", "supabase-edge-functions"]}]}))
+            out_dir = root / "report"
+            with mock.patch.object(sys, "argv", ["monitor", "--repo", str(repo), "--scope", "src", "supabase",
+                                                 "--install", "never", "--local-detectors", str(manifest), "--out", str(out_dir)]), \
+                 mock.patch("builtins.print"):
+                monitor.main()
+            calls = log.read_text().splitlines()
+            names = {item["name"] for item in json.loads((out_dir / "summary.json").read_text())["results"]}
+        eslint = next(line for line in calls if line.startswith("eslint"))
+        self.assertIn("src/App.tsx", eslint)
+        self.assertNotIn("supabase", eslint)
+        jscpd = next(line for line in calls if line.startswith("jscpd"))
+        self.assertIn("src/App.tsx", jscpd)
+        self.assertIn("supabase/functions/api/index.ts", jscpd)
+        self.assertEqual(names, {"eslint", "jscpd"})
+
+    def test_pending_runtime_check_is_reported_as_awaiting_decision_only_where_its_part_has_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            repo = root / "web"
+            (repo / "supabase/migrations").mkdir(parents=True)
+            (repo / "src").mkdir()
+            (repo / "package.json").write_text("{}")
+            (repo / "supabase/migrations/001.sql").write_text("select 1;\n")
+            (repo / "src/app.ts").write_text("export {};\n")
+            manifest = root / "child/detectors/web.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"schema": "csm-detectors/1", "parts_order": ["postgres-sql"], "detectors": [], "builtin": [],
+                                            "runtime_checks": [{"tool": "postgres-live-query-review", "decision": "pending",
+                                                                "areas": ["data_access"], "parts": ["postgres-sql"]}]}))
+            summaries = {}
+            for scope in ("supabase", "src"):
+                out_dir = root / f"report-{scope}"
+                with mock.patch.object(sys, "argv", ["monitor", "--repo", str(repo), "--scope", scope, "--install", "never",
+                                                     "--local-detectors", str(manifest), "--out", str(out_dir)]), \
+                     mock.patch("builtins.print"):
+                    monitor.main()
+                summaries[scope] = json.loads((out_dir / "summary.json").read_text())
+        sql = summaries["supabase"]
+        self.assertEqual(sql["coverage"]["categories"]["data_access"], "awaiting_decision")
+        self.assertFalse(sql["coverage"]["complete"])
+        self.assertEqual([(item["name"], item["status"]) for item in sql["local_detectors"]],
+                         [("runtime:postgres-live-query-review", "awaiting_decision")])
+        self.assertNotIn("data_access", summaries["src"]["coverage"]["categories"])
+
+    def test_every_runner_check_belongs_to_exactly_one_builtin_catalog_tool(self):
+        catalog = json.loads((SCRIPT.parents[1] / "catalog/catalog.json").read_text())
+        owned = [check for tool in catalog["tools"] if tool["install"]["method"] == "builtin" for check in tool["checks"]]
+        self.assertEqual(sorted(owned), sorted(monitor.CATEGORIES))
+        self.assertEqual(len(owned), len(set(owned)))
+
+
 if __name__ == "__main__":
     unittest.main()

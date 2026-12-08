@@ -85,80 +85,80 @@
     {
       "id": "js-eslint", "title": "ESLint (runner JS/TS suite)", "areas": ["complexity", "dead_code", "static_safety"],
       "applies_to": {"languages_any": ["javascript", "typescript"], "frameworks_none": ["supabase-edge-functions"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "mode": "static", "maturity": "stable", "checks": ["eslint", "package_lint"], "install": {"method": "builtin", "suite": "javascript"},
       "misses": "Uses the package's own ESLint configuration; rules it does not enable are not checked."
     },
     {
       "id": "js-tsc", "title": "tsc --noEmit (runner JS/TS suite)", "areas": ["static_safety"],
       "applies_to": {"languages_any": ["typescript"], "frameworks_none": ["supabase-edge-functions"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "mode": "static", "maturity": "stable", "checks": ["tsc_no_emit", "package_typecheck"], "install": {"method": "builtin", "suite": "javascript"},
       "misses": "Only files the package tsconfig includes."
     },
     {
       "id": "js-knip", "title": "Knip (runner JS/TS suite)", "areas": ["dead_code", "dependency_health"],
       "applies_to": {"languages_any": ["javascript", "typescript"], "frameworks_none": ["supabase-edge-functions"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "mode": "static", "maturity": "stable", "checks": ["knip_dead_code", "knip_production"], "install": {"method": "builtin", "suite": "javascript"},
       "misses": "Entry points Knip cannot infer are reported as unused."
     },
     {
       "id": "js-jscpd", "title": "jscpd (runner JS/TS suite)", "areas": ["duplication"],
       "applies_to": {"languages_any": ["javascript", "typescript"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "mode": "static", "maturity": "stable", "checks": ["jscpd"], "install": {"method": "builtin", "suite": "javascript"},
       "misses": "Token-level clones only; renamed or restructured copies are missed."
     },
     {
       "id": "js-madge", "title": "madge --circular (runner JS/TS suite)", "areas": ["coupling"],
       "applies_to": {"languages_any": ["javascript", "typescript"], "frameworks_none": ["supabase-edge-functions"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "mode": "static", "maturity": "stable", "checks": ["madge_circular"], "install": {"method": "builtin", "suite": "javascript"},
       "misses": "Import cycles only; fan-in and layer rules need --architecture."
     },
     {
       "id": "js-depcheck", "title": "depcheck and package audit (runner JS/TS suite)", "areas": ["dependency_health"],
       "applies_to": {"languages_any": ["javascript", "typescript"], "frameworks_none": ["supabase-edge-functions"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "mode": "static", "maturity": "stable", "checks": ["depcheck", "package_audit"], "install": {"method": "builtin", "suite": "javascript"},
       "misses": "Dynamic requires and config-only dependencies."
     },
     {
       "id": "js-behavioral-redundancy", "title": "behavioral_redundancy.cjs (runner JS/TS suite)", "areas": ["behavioral_redundancy"],
       "applies_to": {"languages_any": ["javascript", "typescript"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "javascript"},
+      "mode": "static", "maturity": "stable", "checks": ["behavioral_redundancy"], "install": {"method": "builtin", "suite": "javascript"},
       "misses": "Call graph stops at unresolved imports; reports partial coverage there."
     },
     {
       "id": "py-ruff", "title": "Ruff (runner Python suite)", "areas": ["complexity", "dead_code", "static_safety"],
       "applies_to": {"languages_any": ["python"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "mode": "static", "maturity": "stable", "checks": ["ruff"], "install": {"method": "builtin", "suite": "python"},
       "misses": "Rules outside the repository's Ruff selection."
     },
     {
       "id": "py-radon", "title": "Radon (runner Python suite)", "areas": ["complexity"],
       "applies_to": {"languages_any": ["python"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "mode": "static", "maturity": "stable", "checks": ["radon_cc", "radon_mi"], "install": {"method": "builtin", "suite": "python"},
       "misses": "Metrics only; no thresholds are enforced."
     },
     {
       "id": "py-vulture", "title": "Vulture (runner Python suite)", "areas": ["dead_code"],
       "applies_to": {"languages_any": ["python"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "mode": "static", "maturity": "stable", "checks": ["vulture"], "install": {"method": "builtin", "suite": "python"},
       "misses": "Dynamic attribute access and framework callbacks give false positives."
     },
     {
       "id": "py-bandit", "title": "Bandit (runner Python suite)", "areas": ["security"],
       "applies_to": {"languages_any": ["python"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "mode": "static", "maturity": "stable", "checks": ["bandit"], "install": {"method": "builtin", "suite": "python"},
       "misses": "Pattern-level checks without dataflow."
     },
     {
       "id": "py-mypy", "title": "mypy (runner Python suite)", "areas": ["static_safety"],
       "applies_to": {"languages_any": ["python"]},
-      "mode": "static", "maturity": "stable", "install": {"method": "builtin", "suite": "python"},
+      "mode": "static", "maturity": "stable", "checks": ["mypy"], "install": {"method": "builtin", "suite": "python"},
       "misses": "Untyped code is not checked unless the repository config enables it."
     },
     {
       "id": "gitleaks", "title": "Gitleaks (runner secret scan)", "areas": ["security"],
       "applies_to": {"languages_any": ["*"]},
       "mode": "static", "maturity": "stable",
-      "install": {"method": "builtin", "suite": "any", "provision": {"method": "go", "package": "github.com/zricethezav/gitleaks/v8", "version": "v8.30.1", "bin": "gitleaks"}},
+      "checks": ["gitleaks"], "install": {"method": "builtin", "suite": "any", "provision": {"method": "go", "package": "github.com/zricethezav/gitleaks/v8", "version": "v8.30.1", "bin": "gitleaks"}},
       "misses": "Scans the whole repository working tree, not only the scope."
     },
     {
