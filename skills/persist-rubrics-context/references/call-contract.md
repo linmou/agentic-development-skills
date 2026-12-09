@@ -6,6 +6,7 @@ Stable interface between any **caller** and this **write engine**.
 Callers import one-way. This skill does not depend on any parent skill.
 
 **Scope:** propose + (optionally) write **context** and **rubric** memory under `./.co-improvement/learnt/`.  
+Successful memory writes also maintain a repository-local reader guide and its `AGENTS.md` or `CLAUDE.md` pointer as specified in `memory-protocol.md`.
 **Out of scope:** host lifecycle, host tokens, full retrieve orchestration (see `memory-protocol.md`).
 
 ## Roles
@@ -228,6 +229,8 @@ If validation fails → do not leave partial index/file inconsistent; report `va
 `timestamp`, `correlation_id`, `caller_tag`, `candidate_summary`, `branch`, `status`, `decision`, `paths_touched`  
 No `section_id` field.
 
+Record reader-guide and project-instruction changes in the existing `writes` list (`action: "append"` for creation, `"merge"` for updates) and `learning_log_row.paths_touched`. Unchanged files are not writes. If this discovery step fails after memory was saved, return `status=error` and report the completed writes and failure in `errors`.
+
 ### `full` only
 
 - `intent_resolution`: `{ "source": "provided"|"inferred"|"mixed"|"none", "intents_used": [...] }`  
@@ -257,6 +260,7 @@ No `section_id` field.
 
 ## Changelog
 
+- **4** (rev 2026-12-05) — Successful persistence includes a portable reader guide and project-instruction pointer, reported through existing write fields; Request/Response shape unchanged.
 - **4** (rev 2026-11-01) — `rubric-construction` v2: pass domain siblings as `set` for set gates S1–S5.
 - **4** (rev 2026-10-26) — Rubric entry body delegated to `rubric-construction`; Request/Response unchanged.
 - **4** — Full write fill-path inventory for all storage-mandatory fields; remove active `section_id`; fail-closed predecided; `include` replaces profile defaults; clarify candidates vs learning_log_row; Response `version: 4`.  

@@ -36,3 +36,15 @@ For each anchor X store `[counter+, counter-]` pairs: `counter+` scores X+1, `co
 scores X-1 (usually implied levels), each differing from the X support example by one
 feature. Use `N/A` at the top and bottom of the scale. Add `fail_fast` only for a
 condition that makes scoring pointless.
+
+Write each counter as "Higher adjacent score: 4. <example and reason>" or "Lower
+adjacent score: 2. <example and reason>", using the actual target score. Explain
+which feature changes from a named or quoted support example and why the result
+falls between the neighboring anchors. A sign alone does not explain the boundary.
+Use explicit endpoint text such as "N/A: no score above maximum 5".
+
+Before returning an entry, score every support and counter example against the
+whole rule set. The same case must receive the same score wherever it appears.
+An example satisfying the score-5 rule cannot be labeled 4 to fill a counter slot.
+If the criterion cannot support meaningful intermediate levels, report that gap
+for clarification rather than inventing distinctions to populate the template.
