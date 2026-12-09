@@ -30,7 +30,7 @@ If these details are already supplied, proceed to workspace setup without anothe
 
 1. Inspect the repository guidance closest to the target code or experiment area.
 2. Check the current branch, worktrees, and working-tree status. Tell the user if the current worktree is dirty and summarize the existing changes; a new worktree will not automatically contain uncommitted changes.
-3. For every new experiment, ask whether to create a new worktree on `auto-experiment/<short-topic>` or continue on an existing `auto-experiment/` branch in its worktree. Name the available branch when one exists. Wait for the choice before changing files or running the experiment.
+3. Honor any workspace already specified; otherwise inspect existing worktrees and reuse one that clearly belongs to this experiment, or create a new isolated worktree using repository branch conventions. Ask only when inspection cannot establish a safe workspace choice; branch names do not determine the caller-selected `experiment_root`.
 4. Use the chosen worktree. Do not commit pre-existing changes unless the user identifies them as part of the experiment.
 5. Resolve the supplied placement root using `contract.json`, then create a new date-and-topic child directory. Record the actual experiment directory for subsequent commands, artifacts, and logging.
 6. Put experiment-specific scripts, configs, raw outputs, summaries, and logs in the resolved experiment directory. Resolve conflicts with project placement requirements through the contract before writing.
