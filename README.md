@@ -9,7 +9,7 @@ Commit: 610f96d (base revision for the portable rubric reader guide update)
 ```text
 agentic-development-skills/
   skills/<skill-name>/SKILL.md
-  scripts/link_skills.sh
+  scripts/sync_skills.py
 ```
 
 The repository has one Git history. Each skill remains self-contained under `skills/<name>/`, including optional resources.
@@ -55,19 +55,26 @@ See `skills/skill-contract/references/contract-format.md`.
 
 ## Runtime links
 
-Codex loads skills from `~/.codex/skills`. Build or refresh links with:
+Build or refresh links into a single runtime directory with (`scripts/link_skills.sh` is deprecated and removed in favor of `scripts/sync_skills.py`):
 
 ```bash
-scripts/link_skills.sh ~/.codex/skills
+python3 scripts/sync_skills.py ~/.agents/skills
 ```
 
-The destination is configurable; an optional second argument selects another source checkout:
+To sync via a canonical hub (`~/.agents/skills`) to multiple agent runtimes, prune broken symlinks, and install `main`-branch-only git hooks (`post-merge`, `post-commit`, `post-rewrite`, `post-checkout`):
 
 ```bash
-scripts/link_skills.sh /path/to/runtime/skills /path/to/agentic-development-skills
+python3 scripts/sync_skills.py \
+  --hub ~/.agents/skills \
+  --target ~/.claude/skills \
+  --target ~/.gemini/skills \
+  --target ~/.gemini/config/skills \
+  --prune \
+  --skip-conflicts \
+  --install-git-hooks
 ```
 
-The linker scans only direct children of `skills/` that contain `SKILL.md`. It is idempotent, never overwrites a real path or conflicting symlink, and rejects destinations inside the source tree.
+The positional form `python3 scripts/sync_skills.py /path/to/runtime/skills /path/to/agentic-development-skills` is also supported. The syncer scans only direct children containing `SKILL.md`, is idempotent, never overwrites a real path or conflicting symlink, and rejects source/destination collisions.
 
 ## GitHub migration
 
