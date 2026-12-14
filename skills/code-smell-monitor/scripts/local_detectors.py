@@ -24,7 +24,7 @@ Catalog tools (selected from the detector catalog, see frameworks.py) add:
   `run_separately` for scopes with files in those parts; they never run here.
 - top-level `builtin`: `[{tool, checks, parts?}]`, the runner's builtin checks a child selected (absent: all run).
 - `tool`: `{"id", "method", "bin", "version"}`. The executable is resolved from the child's `.tools/` folder
-  (installed by `toolchain.py install`); a tool that is missing is `unavailable`, and one whose fixtures have not
+  (installed by the code-smell-monitor skill's `child_skill.py install-tools`); a tool that is missing is `unavailable`, and one whose fixtures have not
   passed for that exact version is `unverified`. Neither counts as coverage.
 - `parts`: the package parts (frameworks or languages) the tool was selected for. Scope files are assigned to parts
   with the manifest's `parts_order`; a tool whose parts have no file in the scope is `not_applicable` and is left
@@ -519,7 +519,7 @@ def run_one(detector: dict[str, Any], repo: Path, scope: list[str], manifest_dir
         tool = None  # a script shipped in the child's scripts/: nothing to install; its fixtures run in toolchain.py verify
     binary = tool_bin(tool, tools_dir) if isinstance(tool, dict) else None
     if isinstance(tool, dict) and binary is None:
-        message = f"{tool.get('bin')} {tool.get('version', '')} is not installed; run scripts/toolchain.py install"
+        message = f"{tool.get('bin')} {tool.get('version', '')} is not installed; install it with the code-smell-monitor skill's child_skill.py install-tools"
         return {**base, "cmd": [str(tool.get("bin"))], "exit_code": 127, "stdout": "", "stderr": message,
                 "status": "unavailable", "result": None}
     if isinstance(tool, dict) and require_verified and not verified(tool, tools_dir):

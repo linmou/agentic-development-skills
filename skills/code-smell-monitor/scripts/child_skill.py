@@ -11,8 +11,10 @@ Subcommands:
   spec      print a child's recorded spec (the starting point for a refresh)
   stale     compare a child's recorded inputs with the repository and upstream
   validate  check a child skill is discoverable, executable and internally consistent
+  install-tools  install and verify a child's catalog tools once per repository (git common dir) and
+            link the child's git-ignored `.tools/` to that shared install
 
-It only writes inside the child skill directory (or --out for a dry run).
+It only writes inside the child skill directory (or --out for a dry run), except install-tools' shared install.
 """
 from __future__ import annotations
 
@@ -957,7 +959,12 @@ def render_blocks(spec: dict[str, Any], repo: Path, version: str, inventory: dic
         "affected sections in the report and treat them as provisional; bringing them back in line is a refresh "
         "(the `code-smell-monitor` skill's *Refresh* mode), not part of the review. `modified_copies` → report that "
         "the copied toolkit was edited locally.\n"
-        "2. **Pick the smallest scope** from *Package roots and commands* that covers the change or question; add paths "
+        + (f"   Then self-check the tools: `python3 {child}/scripts/toolchain.py status` (exit 0: every selected tool is "
+           "installed and verified for its pinned version). Exit 1 → get them installed before any scope command; "
+           "installing is the `code-smell-monitor` skill's *Install tools* mode, not part of the review. If they "
+           "cannot be installed, the result is `incomplete` and the report names the missing tools.\n"
+           if "toolchain" in spec else "")
+        + "2. **Pick the smallest scope** from *Package roots and commands* that covers the change or question; add paths "
         "only when the question needs them.\n"
         "3. **Run the scope command** and read its result `status` with *Toolkit → Result rules*. Local detectors run "
         "inside the same command.\n"
@@ -1135,9 +1142,11 @@ def toolchain_block(spec: dict[str, Any], repo: Path, inventory: dict[str, Any],
         tool_rows.append([f"`{tool_id}`" + (" (local)" if tool.get("origin") == "local" else ""), tool.get("maturity"), how,
                           ", ".join(tool["areas"]), ", ".join(f"`{root}`" for root in packages), tool.get("misses")])
     text += "\nSelected tools:\n\n" + table(["tool", "maturity", "source", "areas", "packages", "misses"], tool_rows)
-    text += ("\n`experimental` and `starter` tools report advisory findings only. Install and verify the managed tools "
-             "once per checkout (nothing is added to the repository's own dependencies; `.tools/` is ignored by git):\n\n"
-             f"```bash\npython3 {child}/scripts/toolchain.py install\npython3 {child}/scripts/toolchain.py status\n```\n\n"
+    text += ("\n`experimental` and `starter` tools report advisory findings only. The `code-smell-monitor` skill "
+             "installs the managed tools once per repository and links this skill's git-ignored `.tools/` to that "
+             "shared install, so every worktree uses it (nothing is added to the repository's own dependencies). "
+             "Self-check them with:\n\n"
+             f"```bash\npython3 {child}/scripts/toolchain.py status\n```\n\n"
              "A tool that is not installed is `unavailable` and one whose fixtures have not passed is `unverified`; "
              "neither counts as coverage.\n")
     local = spec.get("local_tools", [])
@@ -1481,7 +1490,7 @@ def render(spec: dict[str, Any], repo: Path, target: Path, overwrite: set[str]) 
     toolchain = toolchain_file(spec, repo)
     if toolchain is not None:
         generated["toolchain.json"] = dumps(toolchain)
-    generated[".gitignore"] = "__pycache__/\n.tools/\n"
+    generated[".gitignore"] = "__pycache__/\n.tools\n"  # no trailing slash: .tools is a symlink, not a directory
     provenance = {
         "schema": SCHEMA, "generator": GENERATOR, "spec": spec,
         "copied": {"from": "code-smell-monitor", "contract": version,
@@ -1646,7 +1655,7 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
             unverified = [row["id"] for row in state["tools"] if row["installed"] and row["verified"] is False]
             if missing:
                 warnings.append(f"catalog tools not installed (reviews report them unavailable): {', '.join(missing)}; "
-                                f"run python3 {child_rel or child}/scripts/toolchain.py install")
+                                f"run python3 {UPSTREAM / 'scripts' / 'child_skill.py'} install-tools --repo . --child {child_rel or child}")
             if run_fixtures and not missing:
                 report = module.verify(child)
                 errors += [f"toolchain: {error}" for error in report["errors"]]
@@ -1666,6 +1675,50 @@ def validate_child(repo: Path, child: Path, run_fixtures: bool = False) -> dict[
     if run_fixtures:
         result["fixture_checks"] = fixtures
     return result
+
+
+def shared_tools_dir(repo: Path, child: Path) -> Path:
+    """One tool install per repository, inside git's common dir: shared by every worktree and tracked by none."""
+    done = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                          cwd=repo, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise ValueError(f"{repo} is not a git checkout; pass --tools-dir")
+    return Path(done.stdout.strip()) / "code-smell-monitor" / "tools" / child.name
+
+
+def link_tools(child: Path, shared: Path) -> None:
+    """Point the child's `.tools` at the shared install; never replace a real local install silently."""
+    shared.mkdir(parents=True, exist_ok=True)
+    link = child / ".tools"
+    if link.is_symlink():
+        if link.resolve() == shared.resolve():
+            return
+        link.unlink()
+    elif link.exists():
+        raise ValueError(f"{link} is a local install; remove it so {child.name} can link the shared install at {shared}")
+    link.symlink_to(shared, target_is_directory=True)
+
+
+def install_tools(repo: Path, child: Path, tools_dir: Path | None = None) -> dict[str, Any]:
+    """Install and verify a child's selected tools in the shared folder, then link the child's `.tools` to it."""
+    if not (child / "toolchain.json").is_file():
+        raise ValueError(f"{child} has no toolchain.json")
+    shared = tools_dir or shared_tools_dir(repo, child)
+    link_tools(child, shared)
+    # The child's own copy installs and verifies, so fixtures run through the same adapters its reviews use.
+    toolchain = bundled("toolchain", child / "scripts")
+    if not hasattr(toolchain, "hold"):
+        raise ValueError(f"{child}/scripts/toolchain.py predates shared installs; refresh the child first")
+    # One lock across install and verify: another worktree cannot swap a pinned binary between the two steps.
+    with toolchain.hold(shared):
+        report: dict[str, Any] = {"tools_dir": str(shared), **toolchain.install(child, tools_dir=shared)}
+        failed = any(step["exit_code"] != 0 for step in report["steps"])
+        report["verify"] = None if failed else toolchain.verify(child, tools_dir=shared)
+    ignored = subprocess.run(["git", "check-ignore", "-q", str(child / ".tools")], cwd=repo, capture_output=True)
+    report["warnings"] = [] if ignored.returncode == 0 else [
+        f"{child / '.tools'} is not git-ignored (the child's .gitignore predates the shared link); refresh the child"]
+    report["valid"] = not failed and report["verify"]["valid"]
+    return report
 
 
 def bundled(name: str, folder: Path | None = None) -> Any:
@@ -1701,6 +1754,10 @@ def main(argv: list[str] | None = None) -> int:
     four.add_argument("--repo", default=".")
     four.add_argument("--child", type=Path, required=True)
     four.add_argument("--run-fixtures", action="store_true", help="run local detectors against their fixtures")
+    five = sub.add_parser("install-tools", help="install a child's tools once per repository and link its .tools/")
+    five.add_argument("--repo", default=".")
+    five.add_argument("--child", type=Path, required=True)
+    five.add_argument("--tools-dir", type=Path, help="shared install folder (default: <git common dir>/code-smell-monitor/tools/<child>)")
     args = parser.parse_args(argv)
     repo = Path(args.repo).resolve()
     if not repo.is_dir():
@@ -1740,6 +1797,14 @@ def main(argv: list[str] | None = None) -> int:
         result = stale(repo, child)
         print(dumps(result), end="")
         return {"fresh": 0, "stale": 1}.get(result["status"], 2)
+    if args.command == "install-tools":
+        try:
+            report = install_tools(repo, child, args.tools_dir.resolve() if args.tools_dir else None)
+        except (OSError, ValueError) as exc:
+            print(dumps({"valid": False, "errors": [str(exc)]}), end="")
+            return 2
+        print(dumps(report), end="")
+        return 0 if report["valid"] else 1
     result = validate_child(repo, child, args.run_fixtures)
     print(dumps(result), end="")
     return 0 if result["valid"] else 1

@@ -42,13 +42,13 @@ Every package × part × area cell must have one of:
 
 ## Toolchain
 
-`render` writes `toolchain.json` (schema `csm-toolchain/1`) and copies the selected tools' fixtures and rules. The child's `scripts/toolchain.py` does the rest:
+`render` writes `toolchain.json` (schema `csm-toolchain/1`) and copies the selected tools' fixtures and rules.
 
-- `install`: puts npm packages in `.tools/npm`, pip packages in the `.tools/py` virtual environment, and Go binaries in `.tools/go/bin`, then runs `verify`.
-- `verify`: positive fixtures must give findings and negative fixtures must be clean. The result is recorded per pinned version in `.tools/state.json`.
-- `status`: shows what is installed and verified.
+- `child_skill.py install-tools --repo . --child <child>` (this skill only): installs once per repository into `<git common dir>/code-smell-monitor/tools/<child>`, so every worktree shares it, and links the child's `.tools/` there. npm packages go in `npm/`, pip packages in the `py/` virtual environment, Go binaries in `go/bin/`; then it runs `verify`.
+- `verify` (the child's `scripts/toolchain.py`): positive fixtures must give findings and negative fixtures must be clean. The result is recorded per pinned version in `.tools/state.json`.
+- `status` (the child's `scripts/toolchain.py`): the child's self-check before a review; exit 1 when a selected tool is missing, or unverified for its current pinned version (for example after `toolchain.json` changed).
 
-`.tools/` is git-ignored. Nothing goes into the repository's own manifests, lockfiles, CI or configuration.
+The child's `toolchain.py install` refuses to run and points to `install-tools`. `.tools/` is git-ignored. Nothing goes into the repository's own manifests, lockfiles, CI or configuration. Worktrees on branches with different pins share one install, so a pin change shows as `unverified` in the other branch until it is reinstalled there.
 
 A selected tool that is not installed reports `unavailable`, and one whose fixtures have not passed reports `unverified`; both leave coverage incomplete. A tool limited to parts that have no files in the scope reports `not_applicable`, which does not count against coverage.
 

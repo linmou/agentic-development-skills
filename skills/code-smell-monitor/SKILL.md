@@ -3,7 +3,7 @@ name: code-smell-monitor
 description: Meta-skill that generates and maintains a repository-owned code smell monitoring skill, and runs objective, scoped code quality analysis with shared analyzers. Use to bootstrap, refresh or run a repo-specific monitor, or for scoped tool-based analysis of complexity, duplication, dead or production-unused code, redundant implementations and execution paths, data-access smells, dependency coupling, static safety, security, dependency health or maintainability.
 ---
 
-<!-- Updated 2026-12-07: detector catalog, per-part toolchain selection, isolated tool installs and coverage enforcement (issue #37). -->
+<!-- Updated 2026-12-13: tool installs owned by this skill, shared per repository across worktrees; children self-check tools before reviews. (2026-12-07: detector catalog, per-part toolchain selection and coverage enforcement, issue #37.) -->
 
 # Code Smell Monitor
 
@@ -13,7 +13,7 @@ This is a **meta-skill**. Its main product is a **child skill**: a repository-ow
 
 Each child is **self-contained** and picks its tools from what the repository contains:
 1. **Parts.** `discover` splits each package into parts: frameworks found by paths and dependencies (for example Supabase edge functions, SQL migrations, React), or else plain languages. Libraries such as database clients attach to the parts that use them.
-2. **Catalog toolchain.** For each package, part and review area, the agent selects tools from the detector catalog (`catalog/catalog.json`) into the spec's `toolchain`. Every cell needs a selected tool, a detector or a written gap; `validate` enforces this. The child's `scripts/toolchain.py install` installs pinned tools into its own git-ignored `.tools/` folder (never into the repository's manifests) and verifies each one against its fixtures. See [catalog.md](references/catalog.md).
+2. **Catalog toolchain.** For each package, part and review area, the agent selects tools from the detector catalog (`catalog/catalog.json`) into the spec's `toolchain`. Every cell needs a selected tool, a detector or a written gap; `validate` enforces this. This skill's *Install tools* mode installs the pinned tools once per repository, shared by every worktree through the child's git-ignored `.tools/` link (never into the repository's manifests), and verifies each one against its fixtures; the child self-checks them before every review. See [catalog.md](references/catalog.md).
 3. **Repository enrichment.** The agent maps repository-specific query APIs, boundaries and governing decisions into `csm-query-apis/1` descriptors, extends starter rule sets (`ast-grep` emitting SARIF), or writes fixture-tested detectors under `detectors/`. It may add tools the catalog lacks only as `local_tools` backed by the repository's own rules. Runtime detectors that edit test configuration need the user's approval first.
 
 Only the scripts and guides the child's toolchain uses are copied into it.
@@ -33,6 +33,7 @@ Pick the mode before any other step. Check for a child with `python3 <this-skill
 | No child exists and the repository is writable | **Bootstrap**, then review through the new child. |
 | The child's freshness check reports `stale`, `child_skill.py stale` reports `update_available`, or the user asks to update the monitor | **Refresh**. |
 | No child exists and the repository is read-only, or the user declines persisting one | **Provisional advisory review**. |
+| A child's tool self-check (`toolchain.py status`) fails, or after bootstrap or a toolchain change | **Install tools**. |
 | The user directly asks to review redundant code, unused implementations or repeated execution | **Focused redundancy review** ([focused-review.md](references/focused-review.md)), using the child's scopes when a child exists. |
 
 ### Direct contract call
@@ -45,15 +46,21 @@ Open `<skills dir>/<repo>-code-smell-monitor/SKILL.md` and follow its *Review wo
 
 ### Bootstrap
 
-Follow [bootstrap.md](references/bootstrap.md). The child format is defined in [child-skill-spec.md](references/child-skill-spec.md). Bootstrap needs no user-authored requirements manifest and writes only inside the child directory.
+Follow [bootstrap.md](references/bootstrap.md). The child format is defined in [child-skill-spec.md](references/child-skill-spec.md). Bootstrap needs no user-authored requirements manifest and writes only inside the child directory, plus the shared tool install that *Install tools* keeps in git's common dir.
 
-**Done when** `child_skill.py validate` passes, the child's `toolchain.py install` verifies every selected tool, one child scope command has run with a recorded status, and every coverage gap is listed in the child.
+**Done when** `child_skill.py validate` passes, *Install tools* verifies every selected tool, one child scope command has run with a recorded status, and every coverage gap is listed in the child.
 
 ### Refresh
 
 Follow [refresh.md](references/refresh.md). Re-examine only the inputs `stale` reports. Refresh rewrites only managed blocks and the copied toolkit, and never touches *Manual rules*, *Justified exceptions* or project-local detectors. Re-rendering unchanged inputs changes nothing.
 
 **Done when** `stale` reports `fresh` and `validate` passes.
+
+### Install tools
+
+Installing a child's catalog tools is this skill's job, never the child's. Run `python3 <this-skill>/scripts/child_skill.py install-tools --repo . --child <child>`. It installs the pinned tools once per repository into `<git common dir>/code-smell-monitor/tools/<child>`, verifies them against their fixtures, and links the child's git-ignored `.tools/` to that folder. Every worktree runs the same command and reuses the shared install. A real `.tools/` folder left by an older local install is reported, never replaced; remove it and re-run.
+
+**Done when** the command exits 0 and the child's `toolchain.py status` exits 0.
 
 ### Provisional advisory review
 
@@ -65,8 +72,8 @@ Run [review-workflow.md](references/review-workflow.md) directly on the smallest
 |---|---|
 | `scripts/code_smell_monitor.py` | Versioned runner: builtin Python and JS/TS suites (each only when the scope holds that language's files), `gitleaks`, architecture and behavioral redundancy, catalog and local detectors, with explicit coverage. |
 | `scripts/frameworks.py`, `catalog/` | Detector catalog: framework and part detection, tool applicability and ranking, catalog validation. |
-| `scripts/toolchain.py` | Installs the child's selected tools into `.tools/` and verifies them against fixtures (`install`, `verify`, `status`; `--catalog` tests every catalog tool). |
-| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run`, toolchain-selective copies), `spec`, `stale` (child freshness plus `update_available`), `validate` (`--run-fixtures`, self-containment). |
+| `scripts/toolchain.py` | Verifies installed tools against fixtures; `status` is the child's self-check (exit 1 when a selected tool is missing or unverified). `install` runs only with `--catalog`, which tests every catalog tool. |
+| `scripts/child_skill.py` | Child lifecycle: `discover`, `render` (`--dry-run`, toolchain-selective copies), `spec`, `stale` (child freshness plus `update_available`), `validate` (`--run-fixtures`, self-containment), `install-tools` (shared per-repository tool install). |
 | `scripts/monitor_freshness.py` | Polyglot repository inventory and the freshness check; copied into every child. |
 | `scripts/local_detectors.py` | Runs a child's stack, SARIF 2.1.0 (`"format": "sarif"`, `{scope_paths}`) and project-local detectors (`--local-detectors`) with shared coverage semantics, and checks local rules against positive and negative fixtures. |
 | `scripts/focused_redundancy.py`, `compact_redundancy.py` | Bounded evidence pages for redundancy reviews. |
@@ -80,7 +87,7 @@ Runner flags, dependencies, outputs, tool policy and interpretation rules are in
 
 - Performance, load, scalability and performance-regression testing belong to the testing system. Data-access findings are static risks unless an existing trace or query plan is cited.
 - Heuristics, inferred intent and observed conventions remain advisory. Only explicitly configured analyzer rules can block.
-- Bootstrap and refresh write only the child directory. They leave application code, CI, analyzer configuration and approved decisions unchanged.
+- Bootstrap and refresh write only the child directory (and *Install tools* only the untracked shared install in git's common dir). They leave application code, CI, analyzer configuration and approved decisions unchanged.
 
 ## Invocation contract
 

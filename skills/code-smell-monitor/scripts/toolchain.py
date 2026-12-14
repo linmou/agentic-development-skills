@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Install and verify the catalog tools a child skill selected, inside the child's own `.tools/` folder.
+"""Check, verify and (meta-skill only) install the catalog tools a child skill selected, under the child's `.tools/`.
 
-    python3 <child>/scripts/toolchain.py install   # install pinned versions, then verify
+    python3 <child>/scripts/toolchain.py status    # self-check: exit 1 when a selected tool is missing or unverified
     python3 <child>/scripts/toolchain.py verify    # run each tool on its positive and negative fixtures
-    python3 <child>/scripts/toolchain.py status    # what is installed and verified
 
-In the code-smell-monitor meta-skill, `--catalog` installs and verifies every managed catalog tool against its
-fixtures (into `--tools-dir`, default `<skill>/.tools`), which is how catalog entries are tested.
+Installing is the code-smell-monitor meta-skill's job: `child_skill.py install-tools` installs a child's tools once
+per repository and links the child's `.tools/` to that shared install. In the meta-skill, `install --catalog`
+installs and verifies every managed catalog tool against its fixtures (into `--tools-dir`, default `<skill>/.tools`),
+which is how catalog entries are tested.
 
 Nothing is installed into the repository or its dependency manifests: npm packages go to `.tools/npm`, Python
 packages to the `.tools/py` virtual environment, Go binaries to `.tools/go/bin`; `system` tools must already be on
@@ -16,15 +17,19 @@ PATH. A tool counts toward review coverage only after its fixtures pass for the 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
+import functools
 import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
 sys.dont_write_bytecode = True  # never leave __pycache__ inside a skill folder
 
@@ -85,9 +90,38 @@ def _run(cmd: list[str], env: dict[str, str] | None = None, cwd: Path | None = N
         return {"cmd": cmd, "exit_code": 124, "stderr": "timed out"}
 
 
-def install(child: Path, only: set[str] | None = None, tools_dir: Path | None = None) -> dict[str, Any]:
-    tools_dir = tools_dir or child / ".tools"
-    tools_dir.mkdir(exist_ok=True)
+_LOCAL = threading.local()  # folders this thread already holds
+
+
+@contextlib.contextmanager
+def hold(tools_dir: Path) -> Iterator[None]:
+    """Exclusive lock on a tools folder, which worktrees share through their `.tools` link. Re-entrant in one
+    process, so a caller can keep it across install and verify while each also locks on its own."""
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    key, held = tools_dir.resolve(), _LOCAL.__dict__.setdefault("held", set())
+    if key in held:
+        yield
+        return
+    with (tools_dir / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        held.add(key)
+        try:
+            yield
+        finally:
+            held.discard(key)
+
+
+def _locked(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    @functools.wraps(fn)
+    def wrapper(child: Path, only: set[str] | None = None, tools_dir: Path | None = None) -> dict[str, Any]:
+        tools_dir = tools_dir or child / ".tools"
+        with hold(tools_dir):
+            return fn(child, only, tools_dir)
+    return wrapper
+
+
+@_locked
+def install(child: Path, only: set[str] | None, tools_dir: Path) -> dict[str, Any]:
     selected = [tool for tool in load_toolchain(child)["tools"] if (not only or tool["id"] in only) and provision(tool)]
     recipes = {tool["id"]: provision(tool) or {} for tool in selected}
     steps: list[dict[str, Any]] = []
@@ -137,7 +171,9 @@ def _state(tools_dir: Path) -> dict[str, Any]:
 def _save_state(tools_dir: Path, state: dict[str, Any]) -> None:
     tools_dir.mkdir(exist_ok=True)
     state["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-    (tools_dir / "state.json").write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    partial = tools_dir / f"state.json.{os.getpid()}"
+    partial.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(partial, tools_dir / "state.json")  # readers such as `status` never see a half-written file
 
 
 def detector_for(tool: dict[str, Any]) -> dict[str, Any]:
@@ -149,10 +185,10 @@ def detector_for(tool: dict[str, Any]) -> dict[str, Any]:
                      "bin": recipe.get("bin"), "version": recipe.get("version")}}
 
 
-def verify(child: Path, only: set[str] | None = None, tools_dir: Path | None = None) -> dict[str, Any]:
+@_locked
+def verify(child: Path, only: set[str] | None, tools_dir: Path) -> dict[str, Any]:
     """Run each runnable tool on its fixtures: positive must give findings, negative must be clean."""
     ld = _local_detectors()
-    tools_dir = tools_dir or child / ".tools"
     state = _state(tools_dir)
     errors: list[str] = []
     for tool in load_toolchain(child)["tools"]:
@@ -215,6 +251,11 @@ def main(argv: list[str] | None = None) -> int:
     child = args.child.resolve()
     tools_dir = args.tools_dir.resolve() if args.tools_dir else None
     only = set(args.only) if args.only else None
+    if args.command == "install" and not args.catalog:
+        print(json.dumps({"valid": False, "errors": [
+            "child tools are installed by the code-smell-monitor skill: "
+            "python3 <code-smell-monitor>/scripts/child_skill.py install-tools --repo . --child <child>"]}, indent=2))
+        return 2
     try:
         if args.command == "install":
             report: dict[str, Any] = install(child, only, tools_dir)
@@ -231,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if report["valid"] else 1
         else:
             report = status(child, tools_dir)
+            print(json.dumps(report, indent=2))
+            return 1 if any(row["installed"] is False or row["verified"] is False for row in report["tools"]) else 0
         print(json.dumps(report, indent=2))
         return 0
     except (OSError, ValueError, json.JSONDecodeError) as exc:

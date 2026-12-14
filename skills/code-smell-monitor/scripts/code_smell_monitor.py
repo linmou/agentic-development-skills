@@ -964,8 +964,9 @@ def main() -> int:
     js_paths = relative_args(repo, [path for path in scoped_paths if path.is_dir() or path.suffix in JS_EXTENSIONS])
     has_py_files = any(path.suffix in PY_EXTENSIONS for path in files)
     has_js_files = any(path.suffix in JS_EXTENSIONS for path in files)
-    # Catalog tools a child installed (toolchain.py) are also visible to the built-in suites, e.g. gitleaks. A child runs
-    # its own copy of this script, so its .tools/ sits next to scripts/; a manifest passed in names its child too.
+    # Catalog tools installed for a child (child_skill.py install-tools) are also visible to the built-in suites, e.g.
+    # gitleaks. A child runs its own copy of this script, so its .tools link sits next to scripts/; a manifest passed in
+    # names its child too.
     tools_dirs = [Path(__file__).resolve().parent.parent / ".tools"]
     if args.local_detectors:
         tools_dirs.insert(0, args.local_detectors.resolve().parent.parent / ".tools")

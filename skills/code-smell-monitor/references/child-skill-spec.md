@@ -14,8 +14,8 @@ Intent: define the repository-owned skill the meta-skill produces, so every boot
 | `detectors/<root>.json`, `detectors/<root>.query-apis.json` | generator | Per-package manifests passed as `--local-detectors`: the catalog and local detectors, `parts_order`, and `builtin` (the runner checks of the selected builtin tools, with their parts). Also the query-API descriptors for the shared data-access detector. |
 | `detectors/`, `fixtures/` (other files) | agent + people | Optional project-local detector sources, each with positive and negative fixtures. |
 | `toolchain.json` | generator | Selected tools (`csm-toolchain/1`): pinned install recipe, run template, fixtures, and the packages and parts each tool covers. Read by `scripts/toolchain.py`. |
-| `.tools/` | `toolchain.py` | Installed tools and `state.json` (fixture verification per pinned version). Git-ignored; never committed. |
-| `.gitignore` | generator | Keeps `__pycache__/` and `.tools/` out of version control. The copied scripts also disable bytecode writing, and render removes `scripts/__pycache__`. |
+| `.tools/` | `child_skill.py install-tools` | Symlink to the repository's shared install (`<git common dir>/code-smell-monitor/tools/<child>`): installed tools and `state.json` (fixture verification per pinned version). Git-ignored; never committed. The child's `toolchain.py status` self-checks it. |
+| `.gitignore` | generator | Keeps `__pycache__/` and `.tools` out of version control (no trailing slash, so the symlink matches too). The copied scripts also disable bytecode writing, and render removes `scripts/__pycache__`. |
 
 ## SKILL.md ownership
 

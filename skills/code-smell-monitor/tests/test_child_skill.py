@@ -435,7 +435,7 @@ class ChildSkillTests(unittest.TestCase):
 
     def test_child_leaves_no_bytecode_and_ignores_caches(self):
         self.render()
-        self.assertEqual((self.child / ".gitignore").read_text(), "__pycache__/\n.tools/\n")
+        self.assertEqual((self.child / ".gitignore").read_text(), "__pycache__/\n.tools\n")
         subprocess.run([sys.executable, str(self.child / "scripts/code_smell_monitor.py"), "--repo", ".", "--scope",
                         "src/demo", "--install", "never", "--out", ".code-smell-monitor/x"], cwd=self.repo, capture_output=True)
         subprocess.run([sys.executable, str(self.child / "scripts/monitor_freshness.py"), "--repo", ".", "--child",
@@ -963,7 +963,11 @@ class ChildSkillTests(unittest.TestCase):
         self.assertEqual(catalog_detectors["lizard"]["parts"], ["go"])
         skill_text = (child_path / "SKILL.md").read_text()
         self.assertIn("## Toolchain and coverage", skill_text)
-        self.assertIn("scripts/toolchain.py install", skill_text)
+        self.assertIn("scripts/toolchain.py status", skill_text)
+        self.assertNotIn("toolchain.py install", skill_text)  # installing belongs to the meta-skill
+        workflow = skill_text.split("<!-- csm:begin managed=workflow -->")[1].split("<!-- csm:end managed=workflow -->")[0]
+        self.assertIn("self-check the tools", workflow)
+        self.assertIn("*Install tools* mode", workflow)
 
         py_only_copies = set(child_skill.copied_sources({"packages": [{"root": ".", "stacks": ["python"]}]}) )
         self.assertFalse(any(name.endswith(".cjs") for name in py_only_copies))
