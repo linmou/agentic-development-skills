@@ -26,8 +26,9 @@ METHOD_RANK = {"builtin": 0, "bundled": 1}
 # Fields a human fills when approving a runtime check (see child_skill.validate_toolchain).
 DECISION_FIELDS = ("target", "connection_env", "edits")
 # The checks code_smell_monitor.py runs itself; each belongs to exactly one builtin catalog tool.
-BUILTIN_CHECKS = ("ruff", "radon_cc", "radon_mi", "vulture", "bandit", "mypy", "package_lint", "eslint", "jscpd",
-                  "knip_dead_code", "knip_production", "behavioral_redundancy", "madge_circular", "depcheck",
+BUILTIN_CHECKS = ("ruff", "radon_cc", "radon_mi", "vulture", "bandit", "mypy", "python_brittle_parsing",
+                  "package_lint", "eslint", "jscpd", "knip_dead_code", "knip_production",
+                  "behavioral_redundancy", "brittle_parsing", "madge_circular", "depcheck",
                   "package_audit", "package_typecheck", "tsc_no_emit", "gitleaks")
 MANAGED_METHODS = ("npm", "pip", "go", "system")
 IMPORT_SCAN_LIMIT = 400  # files read per part when looking for library imports

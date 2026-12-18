@@ -295,11 +295,12 @@ def run_python_checks(repo: Path, paths: list[str], raw_dir: Path, install_mode:
         ("vulture", lambda p: ["vulture", *p, "--min-confidence", "80"]),
         ("bandit", lambda p: ["bandit", "-q", "-r", *p, "-f", "json"]),
         ("mypy", lambda p: ["mypy", *p]),
+        ("python_brittle_parsing", lambda p: [sys.executable, str(Path(__file__).with_name("python_brittle_parsing.py")), "--repo", str(repo), "--scope", *p]),
     ]
     commands = [(name, build(selected)) for name, build in templates if (selected := paths_for(name))]
     results: list[dict[str, Any]] = []
     for name, cmd in commands:
-        if not executable_exists(cmd[0]):
+        if not (Path(cmd[0]).is_file() or executable_exists(cmd[0])):
             result = {"cmd": cmd, "exit_code": 127, "stdout": "", "stderr": f"{cmd[0]} not found", "duration_seconds": 0, "timed_out": False}
         else:
             result = run_command(cmd, repo, timeout=600)
@@ -407,6 +408,8 @@ def run_js_checks(repo: Path, paths: list[str], raw_dir: Path, has_typescript: b
         commands.append(("madge_circular", node_runner(repo, "madge", ["--circular", "--json", *selected], install_mode), 600))
     if paths_for("behavioral_redundancy"):
         commands.append(("behavioral_redundancy", ["node", str(Path(__file__).with_name("behavioral_redundancy.cjs")), "--repo", str(repo)], 600))
+    if selected := paths_for("brittle_parsing"):
+        commands.append(("brittle_parsing", ["node", str(Path(__file__).with_name("brittle_parsing.cjs")), "--repo", str(repo), "--scope", *selected], 600))
     if paths_for("depcheck"):
         commands.append(("depcheck", node_runner(repo, "depcheck", ["--json"], install_mode), 600))
     if paths_for("package_audit"):
@@ -516,6 +519,21 @@ def extract_headlines(raw_dir: Path) -> dict[str, Any]:
         findings = behavioral.get("findings", [])
         headlines["behavioral_redundancy_findings"] = findings if isinstance(findings, list) else []
         headlines["behavioral_redundancy_status"] = behavioral.get("status", "unknown")
+    sp_findings: list[dict[str, Any]] = []
+    sp_statuses: list[str] = []
+    for sp_name in ("brittle_parsing", "python_brittle_parsing"):
+        sp_payload = load_json(raw_dir / f"{sp_name}.json")
+        if isinstance(sp_payload, dict):
+            sp_statuses.append(str(sp_payload.get("status", "unknown")))
+            if isinstance(sp_payload.get("findings"), list):
+                sp_findings.extend(item for item in sp_payload["findings"] if isinstance(item, dict))
+    if sp_statuses:
+        headlines["structured_parsing_findings"] = sp_findings
+        headlines["structured_parsing_status"] = (
+            "covered" if all(s == "covered" for s in sp_statuses) else
+            "partial" if any(s in ("covered", "partial") for s in sp_statuses) else
+            sp_statuses[0]
+        )
     return headlines
 
 
@@ -572,17 +590,20 @@ FINDINGS_CODES = {
 }
 JSON_RESULTS = {
     "ruff", "radon_cc", "radon_mi", "bandit", "eslint",
-    "madge_circular", "depcheck", "knip_dead_code", "knip_production", "behavioral_redundancy",
+    "madge_circular", "depcheck", "knip_dead_code", "knip_production",
+    "behavioral_redundancy", "brittle_parsing", "python_brittle_parsing",
 }
 CATEGORIES = {
     "ruff": ("complexity", "dead_code", "static_safety"),
     "radon_cc": ("complexity",), "radon_mi": ("complexity",),
     "vulture": ("dead_code",), "bandit": ("security",), "mypy": ("static_safety",),
+    "python_brittle_parsing": ("structured_parsing",),
     "package_lint": ("static_safety",),
     "eslint": ("complexity", "dead_code", "static_safety"),
     "jscpd": ("duplication",), "knip_dead_code": ("dead_code",),
     "knip_production": ("production_reachability",),
     "behavioral_redundancy": ("behavioral_redundancy",),
+    "brittle_parsing": ("structured_parsing",),
     "madge_circular": ("coupling",), "depcheck": ("dependency_health",),
     "package_audit": ("dependency_health",), "package_typecheck": ("static_safety",),
     "tsc_no_emit": ("static_safety",), "gitleaks": ("security",),
@@ -604,8 +625,8 @@ def detector_status(item: dict[str, Any], raw: Path) -> str:
         if isinstance(jscpd_data, dict) and isinstance(jscpd_data.get("duplicates"), list):
             return "findings" if (code or jscpd_data["duplicates"]) else "clean"
         return "findings" if code else "clean"
-    if name == "behavioral_redundancy":
-        result = load_json(raw / "behavioral_redundancy.json")
+    if name in ("behavioral_redundancy", "brittle_parsing", "python_brittle_parsing"):
+        result = load_json(raw / f"{name}.json")
         if not isinstance(result, dict) or result.get("status") == "failed":
             return "failed"
         if result.get("status") == "partial":
@@ -674,6 +695,7 @@ def write_report(out_dir: Path, summary: dict[str, Any], results: list[dict[str,
     lines.append("- Treat dead-code reports as suspected when routing, decorators, plugins, or dynamic imports exist.")
     lines.append("- Compare Knip normal vs production-mode candidates without deleting or excluding tests from the repository.")
     lines.append("- For reachable implementation or repeated-execution overlap, review call paths, event triggers, and resource reads; imports alone are insufficient.")
+    lines.append("- For brittle structured-input parsing candidates, confirm with a grammar-valid counterexample (nested delimiters, escaped quotes, comments, reordered fields) before classifying as confirmed_structural_failure; prefer shared typed interfaces or real parsers over regex.")
     lines.append("- Investigate circular dependencies before moving shared code.")
     lines.append("- Keep security/dependency findings separate from maintainability findings.")
     lines.append("- Re-run the same scope after changes and compare this report with the new one.")
@@ -692,6 +714,52 @@ def write_report(out_dir: Path, summary: dict[str, Any], results: list[dict[str,
             lines.append(f"  - details: {json.dumps(finding, ensure_ascii=False)}")
         if behavioral.get("omissions"):
             lines.append(f"- omissions: {json.dumps(behavioral['omissions'], ensure_ascii=False)}")
+    sp_adapters = []
+    for item in results:
+        if item.get("name") in ("brittle_parsing", "python_brittle_parsing"):
+            payload = load_json(out_dir / "raw" / f"{item['name']}.json")
+            sp_adapters.append((item["name"], item.get("status", "unknown"), payload if isinstance(payload, dict) else None))
+    if not sp_adapters:
+        for sp_name in ("brittle_parsing", "python_brittle_parsing"):
+            payload = load_json(out_dir / "raw" / f"{sp_name}.json")
+            if isinstance(payload, dict):
+                sp_adapters.append((sp_name, str(payload.get("status", "unknown")), payload))
+    if sp_adapters:
+        lines.append("")
+        lines.append("## Brittle structured-input parsing candidates (advisory)")
+        for sp_name, item_status, payload in sp_adapters:
+            if payload is None:
+                lines.append(f"- `{sp_name}`: status `{item_status}` (no structured output; check `raw/{sp_name}.stderr.txt`)")
+                continue
+            lines.append(f"- `{sp_name}` (`{payload.get('detector', 'unknown')}`): coverage `{payload.get('status', item_status)}`; files analyzed: `{payload.get('scanned_files', 0)}`")
+            for finding in payload.get("findings", []):
+                if not isinstance(finding, dict):
+                    continue
+                location = finding.get("location") or {}
+                if not isinstance(location, dict):
+                    location = {}
+                lines.append(
+                    f"  - `{finding.get('pattern', 'unknown')}` at `{location.get('file', 'unknown')}:{location.get('line', '?')}` "
+                    f"(format `{finding.get('input_format', 'unknown')}`, `{finding.get('classification', 'suspected_mismatch')}`, confidence `{finding.get('confidence', 'unknown')}`)"
+                )
+                prov = finding.get("provenance")
+                if isinstance(prov, dict):
+                    prov_parts = [f"kind={prov.get('kind', 'unknown')}"]
+                    if prov.get("source_hint"):
+                        prov_parts.append(f"source={prov['source_hint']}")
+                    if prov.get("via"):
+                        prov_parts.append(f"via={prov['via']}")
+                    lines.append(f"    - provenance: {', '.join(prov_parts)}")
+                lines.append(f"    - extraction: `{finding.get('extraction_logic', '')}`")
+                lines.append(f"    - failure mechanism: {finding.get('failure_mechanism', '')}")
+                rem = finding.get("recommended_remediation")
+                if isinstance(rem, dict):
+                    lines.append(f"    - remediation (preferred): {rem.get('preferred', '')}")
+                    lines.append(f"    - remediation (parser): {rem.get('parser_alternative', '')}")
+            if payload.get("omissions"):
+                lines.append(f"  - omissions: {json.dumps(payload['omissions'], ensure_ascii=False)}")
+            for limitation in payload.get("limitations") or []:
+                lines.append(f"  - limitation: {limitation}")
     local = [item for item in results if item.get("local")]
     if local:
         lines.append("")
@@ -1023,9 +1091,38 @@ def main() -> int:
         headlines.pop("knip_production_only_candidates", None)
         headlines.pop("knip_production_only_note", None)
         headlines["knip_production_comparison"] = "incomplete: both normal and production Knip must run successfully"
+    sp_results = [item for item in results if item["name"] in ("brittle_parsing", "python_brittle_parsing")]
+    sp_outputs: list[dict[str, Any]] = []
+    for item in sp_results:
+        payload = load_json(raw_dir / f"{item['name']}.json")
+        if isinstance(payload, dict):
+            sp_outputs.append(payload)
+        else:
+            sp_outputs.append({
+                "detector": item["name"],
+                "category": "structured_parsing",
+                "analysis_scope": item.get("analysis_scope", "requested"),
+                "status": item["status"],
+                "scanned_files": 0,
+                "findings": [],
+                "error": item.get("stderr", "") or f"{item['name']} status: {item['status']}",
+            })
+    sp_coverage_status = coverage["categories"].get("structured_parsing")
+    if sp_coverage_status is not None:
+        headlines["structured_parsing_status"] = sp_coverage_status
+        headlines.setdefault("structured_parsing_findings", [])
+    structured_parsing = (
+        {
+            "status": sp_coverage_status or headlines.get("structured_parsing_status", "unknown"),
+            "adapters": sp_outputs,
+            "findings": headlines.get("structured_parsing_findings", []),
+        }
+        if sp_outputs else None
+    )
     summary = {
         "coverage": coverage,
         "behavioral_redundancy": load_json(raw_dir / "behavioral_redundancy.json"),
+        "structured_parsing": structured_parsing,
         "architecture": architecture,
         "requirement_interpretation": interpretation,
         "local_detectors": [

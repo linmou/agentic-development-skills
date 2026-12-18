@@ -30,6 +30,15 @@ Intent: Map smell requirements to common deterministic tools so the monitor stay
 - For additional cases and unsupported stacks, prefer established language-appropriate AST/call-graph/data-flow tools and repo-native diagnostic instrumentation; the agent interprets the findings. When trigger/resource identity is uncertain, report the missing evidence. No universal fixed script can accurately infer arbitrary framework semantics.
 - Test coverage or a matching requirement does not guarantee minimal implementation. Intentional retry, recovery, fallback and idempotent reads are counterexamples.
 
+## Structured Input and Source Parsing
+
+- **Scope:** Report-only detection of regexes or ad-hoc string slicing/splitting used as a substitute for a grammar-aware parser on structured formats (programming-language source code, SQL, JSON/YAML/TOML, HTML/XML, Markdown), prioritizing nested structures and source-level assertions that can falsely pass. Include CI, tests, and evaluation scripts whenever they are in scope.
+- **JavaScript/TypeScript:** Builtin `brittle_parsing.cjs` (`js-brittle-parsing`) uses the TypeScript Compiler API (`ts.createSourceFile`) to inspect AST extraction/slicing/assertion patterns and intra-module input provenance without executing target code. Requires `typescript` resolvable from `--ts-from`, the analyzed package, or the monitor Node environment; reports `unavailable` (exit `127`) when missing and `partial` on parse errors.
+- **Python:** Builtin `python_brittle_parsing.py` (`py-brittle-parsing`) uses Python stdlib `ast` + `tokenize` with the same AST provenance model and coverage semantics without importing or executing target code.
+- **Other stacks:** Extend only when a language-aware AST tool exists (e.g., declarative `ast-grep` / `opengrep` SARIF rules or repo-native AST linters wired via `--local-detectors`); otherwise record an explicit coverage gap rather than silently passing or writing a universal regex-over-source detector.
+- **Deterministic tool vs. agent review:** Automated AST adapters emit advisory `suspected_mismatch` candidates with source location, input format, extraction logic, failure mechanism, limitations, and two-tier remediation. The agent verifies runtime/cross-module provenance and promotes a finding to `confirmed_structural_failure` only with a reproducible grammar-valid counterexample (nested delimiters, escaped quotes, comments, reordered declarations, or out-of-scope assertion match). See [structured-parsing-review.md](structured-parsing-review.md).
+- **Exclusions:** Do not flag ordinary lexical tokenization (`.trim()`, `.split(/\r?\n/)`, `.split(/\s+/)`), anchored fixed-format scalar validation (`^...$` UUID, date, hex, semver), single-line log/error assertions (`toThrow`), narrow checks on already-parsed structures (`JSON.parse`, `ts.createSourceFile`, `ast.parse`, schema validators), or natural-language / chat matching by default.
+
 ## Coupling and Dependencies
 
 - Deno code (Supabase edge functions): catalog `deno-cycles` reads the `deno info` module graph for import cycles, because madge cannot resolve URL or `npm:` imports.

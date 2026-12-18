@@ -6,7 +6,7 @@ Intent: pick review tools for a child skill from what its repository actually co
 
 | Key | Content |
 |---|---|
-| `areas` | The nine review areas: `complexity`, `duplication`, `dead_code`, `static_safety`, `security`, `dependency_health`, `coupling`, `data_access`, `behavioral_redundancy`. |
+| `areas` | The ten review areas: `complexity`, `duplication`, `dead_code`, `static_safety`, `security`, `dependency_health`, `coupling`, `data_access`, `behavioral_redundancy`, `structured_parsing`. |
 | `languages` | Language id → file extensions. |
 | `frameworks[]` | `kind: "part"` frameworks split a package into parts by `paths` globs and detection `signals` (`deps_any`, `files_any`), optionally limited to `areas`; `kind: "library"` frameworks (database clients and similar) attach to parts by dependency or import, limited to their `languages`. |
 | `tools[]` | `{id, areas, applies_to: {languages_any, frameworks_any, frameworks_none, libraries_any}, mode: static|runtime, maturity: stable|experimental|starter, install, run, output, options, rules, timeout, misses, fixtures: {positive[], negative[]}, requires?}`. |
