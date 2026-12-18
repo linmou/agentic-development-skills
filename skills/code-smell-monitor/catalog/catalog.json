@@ -10,7 +10,8 @@
     "dependency_health": "Unused, missing or vulnerable dependencies.",
     "coupling": "Import cycles and over-connected modules.",
     "data_access": "Database and API reads that are unbounded, repeated, over-fetching or issued in loops (N+1).",
-    "behavioral_redundancy": "Separate code paths that repeat the same work at runtime."
+    "behavioral_redundancy": "Separate code paths that repeat the same work at runtime.",
+    "structured_parsing": "Regex or string-slicing used in place of a grammar-aware parser on structured input or source code, and fragile source-level assertions."
   },
   "languages": {
     "python": [".py"],
@@ -125,6 +126,12 @@
       "misses": "Call graph stops at unresolved imports; reports partial coverage there."
     },
     {
+      "id": "js-brittle-parsing", "title": "brittle_parsing.cjs (runner JS/TS suite)", "areas": ["structured_parsing"],
+      "applies_to": {"languages_any": ["javascript", "typescript"]},
+      "mode": "static", "maturity": "stable", "checks": ["brittle_parsing"], "install": {"method": "builtin", "suite": "javascript"},
+      "misses": "AST and intra-module provenance only; dynamic runtime values and cross-module string flows need contextual review."
+    },
+    {
       "id": "py-ruff", "title": "Ruff (runner Python suite)", "areas": ["complexity", "dead_code", "static_safety"],
       "applies_to": {"languages_any": ["python"]},
       "mode": "static", "maturity": "stable", "checks": ["ruff"], "install": {"method": "builtin", "suite": "python"},
@@ -153,6 +160,12 @@
       "applies_to": {"languages_any": ["python"]},
       "mode": "static", "maturity": "stable", "checks": ["mypy"], "install": {"method": "builtin", "suite": "python"},
       "misses": "Untyped code is not checked unless the repository config enables it."
+    },
+    {
+      "id": "py-brittle-parsing", "title": "python_brittle_parsing.py (runner Python suite)", "areas": ["structured_parsing"],
+      "applies_to": {"languages_any": ["python"]},
+      "mode": "static", "maturity": "stable", "checks": ["python_brittle_parsing"], "install": {"method": "builtin", "suite": "python"},
+      "misses": "AST and intra-module provenance only; dynamic runtime values and cross-module string flows need contextual review."
     },
     {
       "id": "gitleaks", "title": "Gitleaks (runner secret scan)", "areas": ["security"],

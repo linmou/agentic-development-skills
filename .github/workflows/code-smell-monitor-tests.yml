@@ -28,7 +28,7 @@ jobs:
         run: python -m unittest discover -s skills/code-smell-monitor/tests -v
       - name: Node adapter tests
         run: |
-          node --test skills/code-smell-monitor/tests/test_behavioral_redundancy.cjs skills/code-smell-monitor/tests/test_data_access.cjs
+          node --test skills/code-smell-monitor/tests/test_behavioral_redundancy.cjs skills/code-smell-monitor/tests/test_data_access.cjs skills/code-smell-monitor/tests/test_brittle_parsing.cjs
           node skills/code-smell-monitor/tests/test_source_inventory.cjs "$NODE_PATH"
       - name: Compile scripts
-        run: python -m py_compile skills/code-smell-monitor/scripts/code_smell_monitor.py skills/code-smell-monitor/scripts/child_skill.py skills/code-smell-monitor/scripts/local_detectors.py skills/code-smell-monitor/scripts/monitor_freshness.py
+        run: python -m py_compile skills/code-smell-monitor/scripts/code_smell_monitor.py skills/code-smell-monitor/scripts/child_skill.py skills/code-smell-monitor/scripts/local_detectors.py skills/code-smell-monitor/scripts/monitor_freshness.py skills/code-smell-monitor/scripts/python_brittle_parsing.py

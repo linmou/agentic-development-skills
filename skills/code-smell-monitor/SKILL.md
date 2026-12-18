@@ -1,6 +1,6 @@
 ---
 name: code-smell-monitor
-description: Meta-skill that generates and maintains a repository-owned code smell monitoring skill, and runs objective, scoped code quality analysis with shared analyzers. Use to bootstrap, refresh or run a repo-specific monitor, or for scoped tool-based analysis of complexity, duplication, dead or production-unused code, redundant implementations and execution paths, data-access smells, dependency coupling, static safety, security, dependency health or maintainability.
+description: Meta-skill that generates and maintains a repository-owned code smell monitoring skill, and runs objective, scoped code quality analysis with shared analyzers. Use to bootstrap, refresh or run a repo-specific monitor, or for scoped tool-based analysis of complexity, duplication, dead or production-unused code, redundant implementations and execution paths, data-access smells, brittle structured-input parsing, dependency coupling, static safety, security, dependency health or maintainability.
 ---
 
 <!-- Updated 2026-12-13: tool installs owned by this skill, shared per repository across worktrees; children self-check tools before reviews. (2026-12-07: detector catalog, per-part toolchain selection and coverage enforcement, issue #37.) -->
@@ -79,9 +79,10 @@ Run [review-workflow.md](references/review-workflow.md) directly on the smallest
 | `scripts/focused_redundancy.py`, `compact_redundancy.py` | Bounded evidence pages for redundancy reviews. |
 | `scripts/data_access.cjs` | Descriptor-driven data-access candidates (unbounded reads, client-side pagination, over-fetching, N+1, repeated reads); see [data-access-review.md](references/data-access-review.md). |
 | `scripts/behavioral_redundancy.cjs`, `source_inventory.cjs` | TypeScript compiler-API execution and source-navigation adapters. |
+| `scripts/brittle_parsing.cjs`, `python_brittle_parsing.py` | Scoped AST adapters for brittle regex/string-slicing parsing of structured input and source code (including tests, evals, and CI scripts); see [structured-parsing-review.md](references/structured-parsing-review.md). |
 | `scripts/architecture_graph.py`, `python_architecture.py`, `requirement_interpretation.py` | Architecture graph adapters and the legacy requirements adapter. |
 
-Runner flags, dependencies, outputs, tool policy and interpretation rules are in [review-workflow.md](references/review-workflow.md). Read [redundancy-review.md](references/redundancy-review.md) for redundant code or execution, and [agent-interpretation.md](references/agent-interpretation.md) for architecture- or requirements-aware findings.
+Runner flags, dependencies, outputs, tool policy and interpretation rules are in [review-workflow.md](references/review-workflow.md). Read [redundancy-review.md](references/redundancy-review.md) for redundant code or execution, [structured-parsing-review.md](references/structured-parsing-review.md) for brittle structured-input parsing, and [agent-interpretation.md](references/agent-interpretation.md) for architecture- or requirements-aware findings.
 
 ## Boundaries
 

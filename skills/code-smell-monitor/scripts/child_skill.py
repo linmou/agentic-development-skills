@@ -44,20 +44,20 @@ NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
 # All copyable toolkit files, plus stack-selective subsets so children only carry adapters their stacks use.
-COPIED_SCRIPTS = ["code_smell_monitor.py", "architecture_graph.py", "python_architecture.py", "requirement_interpretation.py",
-                  "local_detectors.py", "monitor_freshness.py", "frameworks.py", "toolchain.py", "behavioral_redundancy.cjs", "data_access.cjs",
+COPIED_SCRIPTS = ["code_smell_monitor.py", "architecture_graph.py", "python_architecture.py", "python_brittle_parsing.py", "requirement_interpretation.py",
+                  "local_detectors.py", "monitor_freshness.py", "frameworks.py", "toolchain.py", "behavioral_redundancy.cjs", "brittle_parsing.cjs", "data_access.cjs",
                   "focused_redundancy.py", "compact_redundancy.py", "source_inventory.cjs"]
 COPIED_REFERENCES = ["review-workflow.md", "agent-interpretation.md", "architecture-analysis.md", "redundancy-review.md",
-                     "data-access-review.md", "focused-review.md", "tool_matrix.md"]
+                     "data-access-review.md", "structured-parsing-review.md", "focused-review.md", "tool_matrix.md"]
 
 CORE_SCRIPTS = {"code_smell_monitor.py", "local_detectors.py", "monitor_freshness.py", "frameworks.py", "toolchain.py"}
 CATALOG_DIR = UPSTREAM / "catalog"
-PYTHON_SCRIPTS = {"architecture_graph.py", "python_architecture.py", "requirement_interpretation.py"}
-JS_SCRIPTS = {"architecture_graph.py", "requirement_interpretation.py", "behavioral_redundancy.cjs",
+PYTHON_SCRIPTS = {"architecture_graph.py", "python_architecture.py", "python_brittle_parsing.py", "requirement_interpretation.py"}
+JS_SCRIPTS = {"architecture_graph.py", "requirement_interpretation.py", "behavioral_redundancy.cjs", "brittle_parsing.cjs",
               "data_access.cjs", "focused_redundancy.py", "compact_redundancy.py", "source_inventory.cjs"}
 CORE_REFERENCES = {"review-workflow.md", "agent-interpretation.md", "data-access-review.md", "tool_matrix.md"}
-PYTHON_REFERENCES = {"architecture-analysis.md"}
-JS_REFERENCES = {"architecture-analysis.md", "redundancy-review.md", "focused-review.md"}
+PYTHON_REFERENCES = {"architecture-analysis.md", "structured-parsing-review.md"}
+JS_REFERENCES = {"architecture-analysis.md", "redundancy-review.md", "focused-review.md", "structured-parsing-review.md"}
 
 
 def copied_sources(spec: dict[str, Any] | None = None) -> dict[str, Path]:
