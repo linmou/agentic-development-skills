@@ -1,8 +1,8 @@
 {
   "contract_format": "skill-contract/1",
   "skill": "requirement-create",
-  "version": "0.1.0",
-  "capability": "Place one requirement decision (create, change or withdraw) at its proper layer of a project's requirement hierarchy, grounded upward and checked for conflicts.",
+  "version": "0.2.0",
+  "capability": "Place requirement decisions (create, change or withdraw), one change per decision, at its proper layer of a project's requirement hierarchy, grounded upward and checked for conflicts.",
   "request": {
     "type": "object",
     "additionalProperties": false,
@@ -35,6 +35,7 @@
     "type": "object",
     "required": [
       "status",
+      "changes",
       "placed",
       "assumptions",
       "questions",
@@ -44,10 +45,39 @@
     "properties": {
       "status": {
         "enum": [
-          "placed",
+          "ended",
           "needs_owner",
           "error"
-        ]
+        ],
+        "description": "ended: every change ended placed, deferred or withdrawn; needs_owner: at least one change waits on the owner and none failed; error: at least one change failed."
+      },
+      "changes": {
+        "type": "array",
+        "description": "One entry per decision the request was split into.",
+        "items": {
+          "type": "object",
+          "required": [
+            "change_id",
+            "status"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "change_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Id of the change's decision entry; stable across sessions, used to resume or refer to it."
+            },
+            "status": {
+              "enum": [
+                "placed",
+                "deferred",
+                "withdrawn",
+                "needs_owner",
+                "error"
+              ]
+            }
+          }
+        }
       },
       "placed": {
         "type": "array",
@@ -87,14 +117,18 @@
   },
   "status_field": "status",
   "statuses": [
-    "placed",
+    "ended",
     "needs_owner",
     "error"
   ],
   "rules": [
     "The project's rules file and each document's header govern; if none exists the skill creates them with the owner and copies its check scripts into the project.",
     "Constitution items are placed only on an owner decision; a lower-layer item may be an inference the layers above settle, tagged [ASSUMPTION] and listed in assumptions.",
-    "On needs_owner nothing was edited except the decision log entry recording the open question.",
+    "A change waiting as needs_owner has edited nothing except its decision entry recording the open question.",
+    "deferred keeps current behavior as an [ASSUMPTION] with the question still open; never used for a constitution item. withdrawn means the owner dropped or declined the change.",
+    "A decision entry holds change_id, request, decision or open question, footprint and caller_tag, never a progress state; progress is read from the repository, so a change_id can be resumed by a later call naming it in request.",
+    "No two open changes share an id in their footprints; the later one waits.",
+    "An ended change (placed, deferred, withdrawn, error) is never reopened.",
     "The skill never edits, disables or deprecates another skill or tool; it lists them in producer_reminders.",
     "caller_tag is opaque: never branched on and never written as a requirement fact."
   ],
@@ -109,6 +143,10 @@
     {
       "version": "0.1.0",
       "note": "Initial draft contract."
+    },
+    {
+      "version": "0.2.0",
+      "note": "Breaking: a request may split into several changes; response gains changes[] with change_id and per-change status (placed, deferred, withdrawn, needs_owner, error); top-level status becomes ended / needs_owner / error. Rules for stateless decision entries, footprint overlap and final ended changes."
     }
   ]
 }

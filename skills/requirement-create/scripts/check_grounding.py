@@ -5,7 +5,7 @@
 The project supplies every pattern (they live in its rules file's Checks section);
 nothing about id formats is assumed here except that a cited id is letters, an
 optional hyphen, then digits.
-requirement-create version: 0.1.0
+script version: 0.1.0
 """
 
 from __future__ import annotations

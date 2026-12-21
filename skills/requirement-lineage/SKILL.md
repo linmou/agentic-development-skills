@@ -3,7 +3,7 @@ name: requirement-lineage
 description: DRAFT — Import an existing project's scattered requirements, code and tests into one traceable requirement hierarchy, from a root constitution down to contracts, AI behavior specs, epics and evidence, then hand it to requirement-create.
 disable-model-invocation: true
 metadata:
-  requires: requirement-create@^0.1.0, review-with-multi-debate@^1.0.0
+  requires: requirement-create@^0.2.0, review-with-multi-debate@^1.0.0
 ---
 
 # Requirement lineage
@@ -12,7 +12,7 @@ Intent: turn a brownfield project's fragmented requirement documents into one sy
 
 Status: **draft**, distilled from the first run (PhishingTrainingProgram, 2026-10-22); step 11 is designed but not yet run. Turning gaps into work is out of scope; the gap list is the hand-off. Record each revision in [references/draft-log.md](references/draft-log.md).
 
-A run's progress belongs to the project, never to this skill. Record each step's completion as an event in the project's decision log, with the evidence for its "Done when". Before starting a step, check every earlier step's "Done when" against the repository, not against the log or memory; a later edit can undo an earlier step.
+A run's progress belongs to the project, never to this skill. Record each step's completion as an event in the project's decision log, with the evidence for its "Done when". Before starting a step, check every earlier step's "Done when" against the repository, not against the log or memory; a later edit can undo an earlier step. The current step is the first one whose "Done when" fails, never a stored status. When a later change breaks an earlier step (a root change mid-run, a contract defect found while writing the spine), go back to that step, redo it only for the affected items, then come forward again.
 
 The target structure — layers, artifacts, ID and citation rules — is in `requirement-create`'s [references/layers.md](../requirement-create/references/layers.md), and the rules file and document header in its [references/templates.md](../requirement-create/references/templates.md). Read both before step 5.
 
@@ -27,7 +27,7 @@ Ground rules for every step:
 - Put volatile facts (gaps, temporary restrictions, technical choices, status) in the more concrete file, linked up to the requirement; never write them into a more abstract file, and never link down from it (layers.md rule 7).
 - Log every owner decision, with its date and reason, in the decision log of the artifact it changes.
 - Create the project's rules file with the first hierarchy document (step 5), add a row whenever a new layer gets its first document, and give every hierarchy document its header when it is written.
-- Once the root constitution is approved (step 7), place each later owner correction with `requirement-create`, not by hand. On `placed`, add its new assumptions to the next owner review; on `needs_owner`, put its questions to the owner; on `error`, stop the step and report.
+- Once the root constitution is approved (step 7), place each later owner correction with `requirement-create`, not by hand. Log each returned `change_id` in the current step's event. A response with status `ended` closes its changes; `needs_owner` or `error` means at least one still waits or failed. The step waits until every change it sent has ended, handling each change's own status: on `placed`, add its new assumptions to the next owner review; on `deferred`, add its open question to that review; on `withdrawn`, record why in the row that asked for it; on `needs_owner`, collect its questions with those of the other waiting changes and put them to the owner together; on `error`, stop the step, report, and re-enter it once the cause is fixed. When all have ended, re-read the documents they changed before continuing the step.
 
 ## Steps
 

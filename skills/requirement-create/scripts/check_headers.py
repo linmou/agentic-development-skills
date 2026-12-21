@@ -2,9 +2,9 @@
 # Check that every requirement document listed in a project's rules file carries a header matching its layer row.
 """Compare each hierarchy document's governance header with its row in the rules file.
 
-Copied into a project by the requirement-create skill; the line below records the
-skill version the copy came from, so a stale copy can be detected.
-requirement-create version: 0.1.0
+Copied into a project by the requirement-create skill; the line below records this
+script's version, so a stale copy can be detected.
+script version: 0.1.0
 """
 
 from __future__ import annotations
