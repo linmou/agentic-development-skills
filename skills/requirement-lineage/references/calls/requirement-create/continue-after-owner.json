@@ -1,0 +1,15 @@
+{
+  "case": "Continue a change that waited on the owner, after a batched owner review",
+  "request": {
+    "repository": "/path/to/project",
+    "request": "Owner answer received; continue the change.",
+    "change_id": "CH-2026-12-21-03",
+    "owner_decision": "2026-12-22: keep the retake limit at one attempt; it is a contract rule, not a principle."
+  },
+  "provenance": {
+    "repository": "the repository the run works in",
+    "request": "Delegation rule: continuing a needs_owner change",
+    "change_id": "the change's id, logged in the step event from the earlier response",
+    "owner_decision": "the owner's answer from the batched review, with its date"
+  }
+}

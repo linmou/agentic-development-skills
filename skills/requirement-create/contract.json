@@ -23,7 +23,12 @@
       },
       "owner_decision": {
         "type": "string",
-        "description": "An owner decision already taken for this request, with its date; absent means the skill infers or asks."
+        "description": "An owner decision already taken for this request, with its date; absent means the skill infers or asks. With change_id: the owner's answer to that change's questions."
+      },
+      "change_id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Continue this open change instead of starting a new one; request then describes what to continue (for example 'answer received'). Absent means a new request."
       },
       "caller_tag": {
         "type": "string",
@@ -38,7 +43,6 @@
       "changes",
       "placed",
       "assumptions",
-      "questions",
       "producer_reminders",
       "errors"
     ],
@@ -75,6 +79,13 @@
                 "needs_owner",
                 "error"
               ]
+            },
+            "questions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "This change's owner questions; non-empty only when its status is needs_owner."
             }
           }
         }
@@ -92,13 +103,6 @@
           "type": "string"
         },
         "description": "New [ASSUMPTION] items awaiting the owner."
-      },
-      "questions": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "Owner questions blocking placement; non-empty only for needs_owner."
       },
       "producer_reminders": {
         "type": "array",
@@ -126,7 +130,7 @@
     "Constitution items are placed only on an owner decision; a lower-layer item may be an inference the layers above settle, tagged [ASSUMPTION] and listed in assumptions.",
     "A change waiting as needs_owner has edited nothing except its decision entry recording the open question.",
     "deferred keeps current behavior as an [ASSUMPTION] with the question still open; never used for a constitution item. withdrawn means the owner dropped or declined the change.",
-    "A decision entry holds change_id, request, decision or open question, footprint and caller_tag, never a progress state; progress is read from the repository, so a change_id can be resumed by a later call naming it in request.",
+    "A decision entry holds change_id, request, decision or open question, footprint and caller_tag, never a progress state; progress is read from the repository, so an open change is continued by a later call naming its change_id, with the owner's answer in owner_decision when it waited as needs_owner. A change_id that is unknown or already ended returns error.",
     "No two open changes share an id in their footprints; the later one waits.",
     "An ended change (placed, deferred, withdrawn, error) is never reopened.",
     "The skill never edits, disables or deprecates another skill or tool; it lists them in producer_reminders.",
@@ -146,7 +150,7 @@
     },
     {
       "version": "0.2.0",
-      "note": "Breaking: a request may split into several changes; response gains changes[] with change_id and per-change status (placed, deferred, withdrawn, needs_owner, error); top-level status becomes ended / needs_owner / error. Rules for stateless decision entries, footprint overlap and final ended changes."
+      "note": "Breaking: a request may split into several changes; response gains changes[] with change_id, per-change status (placed, deferred, withdrawn, needs_owner, error) and per-change questions, replacing the flat questions list; top-level status becomes ended / needs_owner / error. Request gains optional change_id to continue an open change. Rules for stateless decision entries, footprint overlap and final ended changes."
     }
   ]
 }
