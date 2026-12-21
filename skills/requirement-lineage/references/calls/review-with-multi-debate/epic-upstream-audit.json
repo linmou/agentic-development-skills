@@ -1,0 +1,22 @@
+{
+  "case": "Step 10 audit of one epic against its upstream",
+  "request": {
+    "artifact": "tickets/epic-transfer-assessment/epic-transfer-assessment.md",
+    "claim": "The epic's invariants match their upstream exactly: nothing dropped, nothing added, ids correct, constraints verbatim, no volatile facts.",
+    "feature_name": "epic-transfer-assessment",
+    "phase": "upstream",
+    "evidence": [
+      "initiative-platform-baseline.md",
+      "prd-tutor-platform/prd-tutor-platform.md",
+      "constitution-product/constitution-product.md",
+      "architecture-tutor-platform/architecture-tutor-platform.md"
+    ]
+  },
+  "provenance": {
+    "artifact": "Step 10: the epic just written",
+    "claim": "Step 10: fixed upstream-audit claim text",
+    "feature_name": "the epic's slug",
+    "phase": "Step 10: first of the three audits",
+    "evidence": "Step 10: initiative requirement, contracts, root constitution, spine"
+  }
+}

@@ -2,7 +2,7 @@
 
 Intent: list which BMAD Method v7 skills and prompts this process borrows, for which step, and what to watch for, so the process stays usable with or without BMAD installed.
 
-The process does not depend on BMAD. Without it, write the same artifacts by hand from [layers.md](layers.md).
+The process does not depend on BMAD. Without it, write the same artifacts by hand from [layers.md](../../requirement-create/references/layers.md).
 
 | Step | BMAD skill or prompt | Used for | Notes |
 | --- | --- | --- | --- |

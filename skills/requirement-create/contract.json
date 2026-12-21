@@ -1,0 +1,114 @@
+{
+  "contract_format": "skill-contract/1",
+  "skill": "requirement-create",
+  "version": "0.1.0",
+  "capability": "Place one requirement decision (create, change or withdraw) at its proper layer of a project's requirement hierarchy, grounded upward and checked for conflicts.",
+  "request": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "repository",
+      "request"
+    ],
+    "properties": {
+      "repository": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Repository root holding (or to hold) the requirement hierarchy."
+      },
+      "request": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The requirement to create, change or withdraw, in the owner's words, or a source document whose requirements must be absorbed."
+      },
+      "owner_decision": {
+        "type": "string",
+        "description": "An owner decision already taken for this request, with its date; absent means the skill infers or asks."
+      },
+      "caller_tag": {
+        "type": "string",
+        "description": "Opaque correlation label; never control."
+      }
+    }
+  },
+  "response": {
+    "type": "object",
+    "required": [
+      "status",
+      "placed",
+      "assumptions",
+      "questions",
+      "producer_reminders",
+      "errors"
+    ],
+    "properties": {
+      "status": {
+        "enum": [
+          "placed",
+          "needs_owner",
+          "error"
+        ]
+      },
+      "placed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Ids placed or changed, each with its document path."
+      },
+      "assumptions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "New [ASSUMPTION] items awaiting the owner."
+      },
+      "questions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Owner questions blocking placement; non-empty only for needs_owner."
+      },
+      "producer_reminders": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Skills, templates or tools found producing requirements outside the hierarchy, awaiting the owner's decision."
+      },
+      "errors": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "status_field": "status",
+  "statuses": [
+    "placed",
+    "needs_owner",
+    "error"
+  ],
+  "rules": [
+    "The project's rules file and each document's header govern; if none exists the skill creates them with the owner and copies its check scripts into the project.",
+    "Constitution items are placed only on an owner decision; a lower-layer item may be an inference the layers above settle, tagged [ASSUMPTION] and listed in assumptions.",
+    "On needs_owner nothing was edited except the decision log entry recording the open question.",
+    "The skill never edits, disables or deprecates another skill or tool; it lists them in producer_reminders.",
+    "caller_tag is opaque: never branched on and never written as a requirement fact."
+  ],
+  "writes": [
+    {
+      "store": "requirement-hierarchy",
+      "location": "the documents listed in the project's rules file, the rules file itself and its decision records"
+    }
+  ],
+  "high_stakes": false,
+  "changes": [
+    {
+      "version": "0.1.0",
+      "note": "Initial draft contract."
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "case": "Step 11 absorbs a work spec that states requirements of its own",
+  "request": {
+    "repository": "/path/to/project",
+    "request": "Absorb the requirements stated in _bmad-output/implementation-artifacts/spec-env-ai-model.md and leave the spec citing their ids."
+  },
+  "provenance": {
+    "repository": "the repository the run works in",
+    "request": "Step 11: a retirement-ledger row whose source still states requirements of its own"
+  }
+}
