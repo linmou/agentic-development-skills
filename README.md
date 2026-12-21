@@ -1,8 +1,8 @@
 # Agentic Development Skills
 
 Intent: store skills for agentic coding, research experiments, and skill development in one public repository, while exposing each skill as an independent directory.
-Updated: 2026-12-07
-Commit: 610f96d (base revision for the portable rubric reader guide update)
+Updated: 2026-12-21
+Commit: 8cce93c (base revision for adding requirement-create and splitting it from requirement-lineage)
 
 ## Layout
 
@@ -33,10 +33,14 @@ Included skills:
 - `rubric-construction`
 - `persist-rubrics-context`
 - `autoscilab`
+- `requirement-create` (draft)
+- `requirement-lineage` (draft; step 11 designed, not yet run)
 
 `code-smell-monitor` is a meta-skill: it generates and refreshes a repository-owned `<repo>-code-smell-monitor` child skill inside a target repository. Each child is self-contained: it carries copies of the analyzers and guides it runs, and needs no installed `code-smell-monitor`.
 
 `persist-rubrics-context` calls `rubric-construction` to build rubric entries; install both directories together.
+
+`requirement-create` places one requirement decision in a project's requirement hierarchy and starts one from nothing; the governance it writes (a rules file, a header in each document, copies of its check scripts) belongs to the project. `requirement-lineage` imports a brownfield project's scattered requirements into that hierarchy once, then hands over to `requirement-create`; it requires `requirement-create` and `review-with-multi-debate`, so install all three together.
 
 After saving project memory, `persist-rubrics-context` maintains `.co-improvement/learnt/README.md` and a pointer from `AGENTS.md` or `CLAUDE.md`. The guide explains how another agent can read contexts, select rubrics, and interpret scores using repository files. Rubric counterexamples state their adjacent score and boundary reason; construction checks their consistency with the anchor rules.
 
