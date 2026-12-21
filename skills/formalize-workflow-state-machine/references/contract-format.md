@@ -23,6 +23,12 @@ Intent: Keep formalization reviewable before it becomes code. Write facts from t
 - An actor is recorded on the transition it is allowed to perform.
 - An item that cannot be mapped stays unresolved; do not invent a mapping to make the table complete.
 
+## Composition Rules
+
+- A call to another workflow or skill maps to one state of the caller. Its outgoing transitions are the callee's terminal statuses (for a skill, the `statuses` in its contract); a status the caller does not handle is an unresolved ambiguity. Cite the callee's contract, never copy its internal states; the callee is formalized on its own. A caller that resumes the call holds only the callee's instance id (for example a `change_id`), never a copy of the callee's state.
+- Parallel workers are independent instances of one machine. Fan-out and fan-in map to one caller state whose exit gate is "every instance has ended"; that gate needs value inspection, so it exceeds the bundled runtime.
+- A resource instances must not share (for example the same requirement ids) maps to a cross-instance invariant naming where it is enforced. The bundled runtime enforces none; say so rather than imply locking.
+
 For persistent generation, classify each gate as `none` or `required_evidence_presence`. Any gate requiring value inspection, timing, external verification, or workflow-specific predicates exceeds the bundled runtime and requires validator-only output or a separately approved design.
 
 ## Approval Gate

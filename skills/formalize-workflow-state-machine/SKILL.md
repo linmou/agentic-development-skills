@@ -13,7 +13,7 @@ Make a workflow's legal lifecycle inspectable without silently redesigning it or
 
 1. Read the complete source workflow. Build an extraction ledger of phases, actions, gates, failure paths, terminal conditions, and invariants. Give every item a stable ID, kind, and exact source quote. Record actors on the actions or gates they control; do not turn an actor or activity into a state merely because it is a noun.
 
-2. Map every extracted item to a state, transition, or invariant. Mark anything that cannot be mapped as unresolved ambiguity. A source-derived transition cites its source item IDs; an added state or transition names an explicit semantic change and reason.
+2. Map every extracted item to a state, transition, or invariant. Mark anything that cannot be mapped as unresolved ambiguity. A source-derived transition cites its source item IDs; an added state or transition names an explicit semantic change and reason. A call to another workflow, parallel workers and shared resources follow the composition rules in [references/contract-format.md](references/contract-format.md).
 
 3. Produce a proposal before editing the target. It must contain the extraction ledger, source-to-state mapping, legal transition table, invariants, coverage matrix, added semantics, unresolved ambiguities, and execution recommendation. Do not create scripts or patch the target in this step. Read [references/contract-format.md](references/contract-format.md) for the proposal contract.
 
@@ -21,7 +21,7 @@ Make a workflow's legal lifecycle inspectable without silently redesigning it or
 
    - Documentation-only: add the approved transition table and invariants to the existing workflow document.
    - Validator-only: add a pure transition validator and tests; the caller owns persistence.
-   - Persistent single-process runtime: generate state and transition scripts for one process at a time. Use this only when resume state has a stable instance identity and the workflow benefits from durable recovery.
+   - Persistent single-process runtime: generate state and transition scripts for one process at a time. Use this only when resume state has a stable instance identity and the workflow benefits from durable recovery. Do not use it when the current state can be derived from artifacts the workflow already writes (for example the first unmet exit condition); a stored state would be a second source of truth.
 
 5. After approval, implement only the chosen level. Do not add runtime state, logs, retries, leases, concurrency control, or external evidence verification unless the approved contract requires them and they can be tested deterministically.
 
