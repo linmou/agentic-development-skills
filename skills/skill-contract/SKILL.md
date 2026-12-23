@@ -41,7 +41,7 @@ Skill roots are folders whose direct children are skills, for example `~/.codex/
 
 4. **Mechanical check** — Run
    `python3 scripts/check_contracts.py <root>... [--callee NAME] [--proposed FILE] --json`
-   (`--proposed` in `impact` mode). It checks contracts, dual writers, version ranges, request examples against the schema, provenance coverage, unmentioned statuses and undeclared callers.
+   (`--proposed` in `impact` mode). It checks contracts, dual writers, version ranges, request examples against the schema, provenance coverage, unmentioned statuses, undeclared callers, and callees that have no `contract.json`.
    *Done when:* the JSON output is saved to `out_dir`; every `error` and `insufficient` finding is listed for the report.
 
 5. **Semantic pass per caller** — Read `references/caller-verify-rubric.md`. For each declared or suspected caller, score V1–V7 against the caller's SKILL.md and references. The script's warnings are leads, not verdicts.

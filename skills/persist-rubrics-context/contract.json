@@ -1,0 +1,178 @@
+{
+  "contract_format": "skill-contract/1",
+  "skill": "persist-rubrics-context",
+  "version": "4.0.0",
+  "capability": "Propose reusable contexts and rubrics from human feedback and, once decided, write them to project memory.",
+  "request": {
+    "type": "object",
+    "required": ["project_root", "human_feedback"],
+    "properties": {
+      "project_root": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Root containing .co-improvement/learnt/."
+      },
+      "human_feedback": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Verbatim feedback; the only free-form content channel. Standalone chat maps here."
+      },
+      "intents": {
+        "type": "array",
+        "items": {"type": "string"},
+        "default": [],
+        "description": "Seed: durable goal sentences, not one-off task titles; inferred when empty."
+      },
+      "correlation_id": {
+        "type": ["string", "null"],
+        "default": null,
+        "description": "Opaque caller log id; log-only, never control."
+      },
+      "caller_tag": {
+        "type": "string",
+        "default": "standalone",
+        "description": "Opaque caller log label; log-only, never control."
+      },
+      "decision_mode": {
+        "enum": ["interactive", "predecided", "propose_only"],
+        "default": "interactive",
+        "description": "Who decides: the human during the run, pre_decision, or nobody (never writes)."
+      },
+      "pre_decision": {
+        "anyOf": [
+          {"enum": ["append", "merge", "skip", null]},
+          {"type": "object"}
+        ],
+        "default": null,
+        "description": "Decision for every candidate, or a map of candidate id to append, merge or skip."
+      },
+      "output_profile": {
+        "enum": ["minimal", "standard", "full", "custom"],
+        "default": "standard",
+        "description": "Named set of Response fields; see rules."
+      },
+      "include": {
+        "type": ["array", "null"],
+        "items": {"type": "string"},
+        "default": null,
+        "description": "When a list, replaces the profile's Response fields entirely."
+      },
+      "learning_log_path": {
+        "type": ["string", "null"],
+        "default": null,
+        "description": "Caller-owned JSONL log that receives one learning_log_row."
+      }
+    },
+    "examples": [
+      {
+        "project_root": "/path/to/project",
+        "human_feedback": "Always prefer short commit messages under 50 chars."
+      },
+      {
+        "project_root": "/path/to/project",
+        "human_feedback": "Merge into fatigue context: long multi-step tasks reduce review quality.",
+        "intents": ["Protect human review quality on long tasks."],
+        "decision_mode": "predecided",
+        "pre_decision": "merge"
+      }
+    ]
+  },
+  "response": {
+    "type": "object",
+    "required": ["skill", "version", "status"],
+    "properties": {
+      "skill": {"const": "persist-rubrics-context"},
+      "version": {"const": 4, "description": "Contract MAJOR version."},
+      "status": {"enum": ["decided", "pending", "no_candidate", "error"]},
+      "candidates": {
+        "type": "array",
+        "description": "The operational list of candidates and decisions.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {"type": "string"},
+            "branch": {"enum": ["context", "rubric"]},
+            "summary": {"type": "string"},
+            "proposed": {"enum": ["append", "merge", "skip"]},
+            "decision": {"enum": ["append", "merge", "skip", null]},
+            "status": {"type": "string"}
+          }
+        }
+      },
+      "writes": {
+        "type": "array",
+        "description": "Files created (append) or updated (merge), including the reader guide and project-instruction file; unchanged files are not listed.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "action": {"enum": ["append", "merge"]},
+            "path": {"type": "string"}
+          }
+        }
+      },
+      "validation": {
+        "type": "object",
+        "description": "Result of the memory validator.",
+        "properties": {
+          "ran": {"type": "boolean"},
+          "ok": {"type": "boolean"},
+          "summary": {"type": "string"}
+        }
+      },
+      "learning_log_row": {
+        "type": "object",
+        "description": "Session-log projection of the first decided candidate, else the first pending one; not a second decision channel.",
+        "properties": {
+          "timestamp": {"type": "string"},
+          "correlation_id": {"type": ["string", "null"]},
+          "caller_tag": {"type": "string"},
+          "candidate_summary": {"type": "string"},
+          "branch": {"enum": ["context", "rubric"]},
+          "status": {"type": "string"},
+          "decision": {"enum": ["append", "merge", "skip", null]},
+          "paths_touched": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "errors": {"type": "array", "items": {"type": "string"}},
+      "proposals": {"description": "full profile only."},
+      "raw_validator_log": {"description": "full profile only."},
+      "intent_resolution": {
+        "type": "object",
+        "description": "full profile only: source (provided, inferred, mixed or none) and intents_used."
+      },
+      "field_build": {
+        "type": "object",
+        "description": "full profile only: per candidate, the source used for each stored attribute."
+      }
+    }
+  },
+  "status_field": "status",
+  "statuses": ["decided", "pending", "no_candidate", "error"],
+  "rules": [
+    "decided: at least one candidate is final, and every append or merge decision was written.",
+    "pending: waiting on the human, or decision_mode is propose_only; nothing was written for pending candidates.",
+    "no_candidate: the feedback holds nothing reusable; nothing was written.",
+    "error: fail-closed; errors gives the reason and writes lists anything already written before the failure.",
+    "decision_mode predecided requires a valid pre_decision; missing or invalid returns error with no write.",
+    "Under interactive, a deferred decision returns pending with no write.",
+    "A scalar pre_decision applies to every candidate.",
+    "Profile minimal returns status, candidates, writes, errors; standard adds validation and learning_log_row; full adds proposals, raw_validator_log, intent_resolution and field_build.",
+    "Profile custom returns the fields in include, which must be a non-empty list, else error.",
+    "skill, version and status are returned under every profile and include.",
+    "learning_log_path never changes the Response; the caller owns that log and this skill only appends the row to it.",
+    "After a successful memory write, a pointer to the reader guide is kept in the project's AGENTS.md or CLAUDE.md; if this step fails, status is error.",
+    "Invalid memory after a write is repaired or reported as validation.ok false with status error.",
+    "A legacy section_id sent without correlation_id is copied into correlation_id; every other unknown field is ignored.",
+    "Callers never write project memory themselves."
+  ],
+  "writes": [
+    {"store": "learnt-contexts", "location": "request.project_root/.co-improvement/learnt/contexts/<domain>/<context-id>.json"},
+    {"store": "learnt-rubrics", "location": "request.project_root/.co-improvement/learnt/rubrics/{index.json,<domain>/<rubric-id>.json}"},
+    {"store": "learnt-reader-guide", "location": "request.project_root/.co-improvement/learnt/README.md"}
+  ],
+  "high_stakes": true,
+  "changes": [
+    {"version": "3.0.0", "note": "Lean seeds; single intent rule; situation precedence. Removes context_hints, domain_hint and intent_seed_policy."},
+    {"version": "4.0.0", "note": "Removes section_id as a field; predecided fails closed; include replaces profile defaults; successful writes also maintain the reader guide and its pointer. contract.json replaces the prose contract and states that skill, version and status are always returned."}
+  ]
+}

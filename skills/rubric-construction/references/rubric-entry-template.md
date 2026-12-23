@@ -111,6 +111,19 @@ Use this JSON shape for the Response `entry` and for any caller that stores entr
 - Check all examples against all anchor rules: identical cases must have identical scores, and a counter cannot meet a different anchor's rule while claiming an intermediate score.
 - Shape is checked by `scripts/validate_rubric_entry.py`; scoring consistency requires the construction judgment check.
 
+## Fill Paths
+Where each entry field comes from. Seeds are Request fields (`../contract.json`).
+
+| Field | Source | Rule |
+|-------|--------|------|
+| `id` | `entry.id` → inference | `RUB-<SLUG>` from title; refine keeps existing id |
+| `title` | inference | Name of the one quality scored (P3) |
+| `applicability.*` | inference | P2 |
+| `dependencies.intent_refs` | seed → inference | P1; durable goals, not task titles |
+| `dependencies.context_refs` | seed → inference | P1; facts, not goals |
+| `decision_rule.*` | inference | P4–P7; levels only as the criteria justify, plus any P5 requires |
+| `lifecycle.sunset_condition` | inference | String, may be `""` |
+
 ## Transformed Examples (from `references/rubric.md`)
 
 Note: JSON template is source-of-truth for storage. The older Markdown examples below illustrate content; when reusing them, expand sign-only labels and verify all scores using P7 before returning an entry.

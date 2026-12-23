@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Smoke checks for persist-rubrics-context docs (not TDD-driven skill design).
 
+import json
 from pathlib import Path
 import unittest
 
@@ -8,7 +9,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_MD = ROOT / "SKILL.md"
 MEMORY = ROOT / "references" / "memory-protocol.md"
-CONTRACT = ROOT / "references" / "call-contract.md"
+CONTRACT = ROOT / "contract.json"
+FILL_PATHS = ROOT / "references" / "write-fill-paths.md"
 
 
 def read_text(path: Path) -> str:
@@ -21,34 +23,27 @@ class PersistRubricsContextSemanticsTest(unittest.TestCase):
         self.assertIn("name: persist-rubrics-context", text)
         self.assertIn("description:", text)
 
-    def test_call_contract_exists(self) -> None:
-        self.assertTrue(CONTRACT.is_file())
-        contract = read_text(CONTRACT)
-        self.assertIn("Request", contract)
-        self.assertIn("Response", contract)
-        self.assertIn("output_profile", contract)
-        self.assertIn("caller_tag", contract)
+    def test_contract_v4_request_surface(self) -> None:
+        """v4 lean Request: no removed fields, no host FSM names."""
+        contract = json.loads(read_text(CONTRACT))
+        self.assertTrue(contract["version"].startswith("4."))
+        fields = set(contract["request"]["properties"])
+        self.assertLessEqual({"intents", "correlation_id", "caller_tag", "output_profile"}, fields)
+        self.assertFalse(fields & {"section_id", "context_hints", "domain_hint", "intent_seed_policy"})
+        for host_name in ("co-improvement-adapt", "PERSIST_OK", "learn-interrupt"):
+            self.assertNotIn(host_name, read_text(CONTRACT))
 
-    def test_call_contract_v4_fill_paths(self) -> None:
-        """v4 lean Request + full write fill-path inventory; no host FSM enums."""
-        contract = read_text(CONTRACT)
-        self.assertRegex(contract, r"Version:\s*\*\*4\*\*")
-        self.assertIn("`intents`", contract)
-        self.assertIn("`correlation_id`", contract)
-        self.assertIn("Write fill paths", contract)
-        self.assertIn("context_keywords", contract)
-        self.assertIn("scope.include", contract)
-        self.assertIn("rubric-construction", contract)
-        self.assertIn("fail-closed", contract.lower())
-        self.assertIn("generalize", contract.lower())
-        # Request table must not list section_id as a first-class field
-        self.assertNotRegex(
-            contract,
-            r"(?m)^\| `section_id` \| no \|",
-        )
-        self.assertNotIn("co-improvement-adapt", contract)
-        self.assertNotIn("PERSIST_OK", contract)
-        self.assertNotIn("learn-interrupt", contract)
+    def test_fill_paths_cover_stored_fields(self) -> None:
+        fill_paths = read_text(FILL_PATHS)
+        for stored in ("statement", "intent_keywords", "context_keywords", "scope.include", "scope.exclude",
+                       "applicability_summary", "decision_rule.*", "lifecycle"):
+            self.assertIn(f"`{stored}`", fill_paths)
+
+    def test_every_rubric_construction_status_has_an_action(self) -> None:
+        callee = json.loads(read_text(ROOT.parent / "rubric-construction" / "contract.json"))
+        fill_paths = read_text(FILL_PATHS)
+        for status in callee["statuses"]:
+            self.assertRegex(fill_paths, rf"(?m)^\| `{status}`")
 
     def test_triggers_on_rubric_and_context_feedback(self) -> None:
         text = read_text(SKILL_MD)
@@ -106,7 +101,7 @@ class PersistRubricsContextSemanticsTest(unittest.TestCase):
     def test_supports_subagent_or_standalone_caller(self) -> None:
         skill = read_text(SKILL_MD)
         self.assertRegex(skill, r"(?i)subagent|standalone")
-        self.assertIn("call-contract.md", skill)
+        self.assertIn("contract.json", skill)
 
     def test_no_reverse_dependency_on_co_improvement_adapt(self) -> None:
         skill = read_text(SKILL_MD)

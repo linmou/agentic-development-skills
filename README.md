@@ -1,8 +1,8 @@
 # Agentic Development Skills
 
 Intent: store skills for agentic coding, research experiments, and skill development in one public repository, while exposing each skill as an independent directory.
-Updated: 2026-12-21
-Commit: 8cce93c (base revision for adding requirement-create and splitting it from requirement-lineage)
+Updated: 2026-12-23
+Commit: f37a838 (base revision for adding contracts to rubric-construction and persist-rubrics-context)
 
 ## Layout
 
@@ -38,7 +38,7 @@ Included skills:
 
 `code-smell-monitor` is a meta-skill: it generates and refreshes a repository-owned `<repo>-code-smell-monitor` child skill inside a target repository. Each child is self-contained: it carries copies of the analyzers and guides it runs, and needs no installed `code-smell-monitor`.
 
-`persist-rubrics-context` calls `rubric-construction` to build rubric entries; install both directories together.
+`persist-rubrics-context` requires `rubric-construction` to build rubric entries; install both directories together. Each publishes a `contract.json`, and the dependency is declared in `persist-rubrics-context`'s `metadata.requires`.
 
 `requirement-create` places one requirement decision in a project's requirement hierarchy and starts one from nothing; the governance it writes (a rules file, a header in each document, copies of its check scripts) belongs to the project. `requirement-lineage` imports a brownfield project's scattered requirements into that hierarchy once, then hands over to `requirement-create`; it requires `requirement-create` and `review-with-multi-debate`, so install all three together.
 

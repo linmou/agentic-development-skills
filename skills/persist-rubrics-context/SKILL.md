@@ -10,6 +10,8 @@ description: >
   Do not wait for section end, REVIEW_OK, or finishing the manuscript edit first.
   Multi-rule feedback that should apply to future runs is in scope even if the human
   also asks to revise the current draft.
+metadata:
+  requires: rubric-construction@^2.0.0
 ---
 
 # Persist Rubrics & Context
@@ -24,14 +26,12 @@ Write engine with a stable call contract. No parent-skill dependency. Callers im
 
 ## Call interface
 
-**SoT:** `references/call-contract.md` (version **4**).
+**SoT:** [contract.json](contract.json).
 
-1. Accept Request: required `project_root` + `human_feedback`; optional `intents`; opaque `correlation_id` / `caller_tag`; decision + output controls.
-2. Run procedure; construct **all** storage-mandatory fields per contract **Write fill paths**.
+1. Accept the Request with the contract's defaults.
+2. Run procedure; construct **all** storage-mandatory fields per **Write fill paths** (`references/write-fill-paths.md`).
 3. Emit Response JSON (`version: 4`), projected by `output_profile` / `include`.
 4. Do not advance caller lifecycle; do not issue host tokens (`PERSIST_OK`, `REVIEW_OK`, etc.).
-
-Defaults if omitted: `intents=[]`, `caller_tag=standalone`, `decision_mode=interactive`, `output_profile=standard`, `include=null`.
 
 ## Non-Negotiable Rules
 1. Require at least one candidate learning. If none: respond exactly "No reusable rubric or context detected. Provide a criterion, project fact, constraint, or say skip." and `status=no_candidate`.
@@ -40,7 +40,7 @@ Defaults if omitted: `intents=[]`, `caller_tag=standalone`, `decision_mode=inter
 4. If human defers under `interactive`, `status=pending` and **do not write**.
 5. Never ask the human to hand-edit JSON; AI writes after decision.
 6. After rubric writes, run `scripts/validate_rubric_memory.py` → Response `validation` (fail-closed on invalid memory).
-7. Always finish with a Response per call-contract.
+7. Always finish with a Response per `contract.json`.
 8. **Invocation priority:** if chat mixes reusable constraints with draft edits, run this procedure for reusable parts first.
 
 ## Triggers
@@ -61,10 +61,10 @@ When uncertain: propose candidate → `append | merge | skip | defer`.
 ## Procedure
 1. Parse Request (free-form chat → `human_feedback` + defaults). Compat: lone legacy `section_id` → `correlation_id`. Ignore unknown/removed fields. Extract reusable candidates even if draft edit also requested.
 2. Restate each candidate; classify `context` vs `rubric`.
-3. **Intent rule** (contract): seed from `intents` if non-empty else infer from feedback; generalize to durable goals.
-4. **Situation rule** (contract): feedback claim → disk contexts → infer domain/tags.
+3. **Intent rule** (fill paths): seed from `intents` if non-empty else infer from feedback; generalize to durable goals.
+4. **Situation rule** (fill paths): feedback claim → disk contexts → infer domain/tags.
 5. Map paths under `./.co-improvement/learnt/`.
-6. **Build every storage-mandatory field** using contract **Write fill paths**. Context: statement/scope/keywords here. Rubric: entry body via skill **`rubric-construction`** (subagent or skill call; Request packed per fill paths), then keywords + index row here.
+6. **Build every storage-mandatory field** using **Write fill paths**. Context: statement/scope/keywords here. Rubric: entry body via skill **`rubric-construction`** (subagent or skill call; Request packed and every returned `status` handled per fill paths), then keywords + index row here.
 7. Evaluate with `references/context-persistence-rubric.md` or `references/rubric-persistence-rubric.md`.
 8. Propose `append | merge | skip`.
 9. Apply `decision_mode` with fail-closed rules.
@@ -73,7 +73,9 @@ When uncertain: propose candidate → `append | merge | skip | defer`.
 12. Stop.
 
 ## Progressive Disclosure
-- `references/call-contract.md` — Request/Response v4 + write fill paths
+- `contract.json` — Request/Response, statuses, rules, owned stores
+- `references/write-fill-paths.md` — source of every stored field; the `rubric-construction` call
+- `references/calls/rubric-construction/` — example Requests to that skill
 - `references/memory-protocol.md` — storage execution
 - `assets/learnt-README.md` — portable reader guide to save with project memory after a successful write
 - `references/context-persistence-rubric.md`
