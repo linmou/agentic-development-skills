@@ -1,0 +1,121 @@
+{
+  "contract_format": "skill-contract/1",
+  "skill": "rubric-construction",
+  "version": "2.0.0",
+  "capability": "Construct or audit one scoring rubric entry and check it against its rubric set.",
+  "request": {
+    "type": "object",
+    "required": ["criteria", "aggregation"],
+    "properties": {
+      "criteria": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Criterion text, score meanings, examples, override reasons."
+      },
+      "aggregation": {
+        "type": "string",
+        "minLength": 1,
+        "description": "How set scores combine: hard gate, weights, or 'reported separately'."
+      },
+      "intents": {
+        "type": "array",
+        "items": {"type": "string"},
+        "default": [],
+        "description": "Seed: goal sentences for dependencies.intent_refs; inferred when empty."
+      },
+      "context_refs": {
+        "type": "array",
+        "items": {"type": "string"},
+        "default": [],
+        "description": "Seed: situation facts for dependencies.context_refs; inferred when empty."
+      },
+      "entry": {
+        "type": ["object", "string", "null"],
+        "default": null,
+        "description": "Existing entry: refined in construct mode (JSON object), checked in audit mode (JSON object or rubric text)."
+      },
+      "set": {
+        "type": "array",
+        "items": {"type": ["object", "string"]},
+        "default": [],
+        "description": "Sibling entries the entry joins, as JSON or rubric text; empty means first entry of a new set."
+      },
+      "set_intents": {
+        "type": "array",
+        "items": {"type": "string"},
+        "default": [],
+        "description": "Seed: goals the whole set serves, for gate S2; default is the union of intents and the siblings' intent_refs."
+      },
+      "mode": {
+        "enum": ["construct", "audit"],
+        "default": "construct",
+        "description": "construct builds or refines an entry; audit checks the given entry."
+      }
+    },
+    "examples": [
+      {
+        "criteria": "Commit subject under 50 chars; imperative mood; no trailing period.",
+        "aggregation": "reported separately"
+      }
+    ]
+  },
+  "response": {
+    "type": "object",
+    "required": ["skill", "version", "status", "missing", "errors"],
+    "properties": {
+      "skill": {"const": "rubric-construction"},
+      "version": {"const": 2, "description": "Contract MAJOR version."},
+      "status": {"enum": ["ok", "needs_input", "error"]},
+      "entry": {
+        "type": ["object", "string", "null"],
+        "description": "The built entry, or in audit mode the given entry unchanged; null on needs_input."
+      },
+      "check": {
+        "type": ["object", "null"],
+        "description": "Quality check of the entry; filled on ok.",
+        "required": ["verdict", "gates", "grades", "issues"],
+        "properties": {
+          "verdict": {"enum": ["pass", "revise", "fail"]},
+          "gates": {"type": "object", "description": "G1-G6 and set gates S1-S5, each pass or fail."},
+          "grades": {
+            "type": "object",
+            "description": "grounding, scope, single_axis, rule_testability, boundary_sharpness, each 1-3."
+          },
+          "issues": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "entries": {
+        "type": "array",
+        "items": {"type": "object"},
+        "description": "Replaces entry and check when criteria holds several criteria: one {entry, check} per criterion, in order."
+      },
+      "missing": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "On needs_input: what the human must supply or settle."
+      },
+      "errors": {"type": "array", "items": {"type": "string"}}
+    }
+  },
+  "status_field": "status",
+  "statuses": ["ok", "needs_input", "error"],
+  "rules": [
+    "ok: the entry was built or audited and check is filled; ok does not mean the check passed.",
+    "construct may return ok with verdict revise or fail after 2 repair rounds; the caller decides whether that entry is usable.",
+    "needs_input: a field cannot be constructed, or aggregation is absent; missing lists each gap and no partial entry is returned.",
+    "A set-gate failure whose fix touches a sibling returns needs_input, and missing names the sibling id and the fix (merge, split or drop).",
+    "error: the Request is invalid, for example audit without entry; errors gives the reason.",
+    "mode audit requires entry and returns it unchanged.",
+    "Refining an existing entry keeps its id; entries in set are never changed.",
+    "Precedence per entry field: seed, then entry as refine base, then inference from criteria.",
+    "With several criteria, each built entry joins set for the next, and status is the worst of the list.",
+    "Rubric text that is not template JSON is checked against G1-G4 by reading, and check.issues says so.",
+    "Unknown Request fields are ignored."
+  ],
+  "writes": [],
+  "high_stakes": true,
+  "changes": [
+    {"version": "1.0.0", "note": "Initial contract, extracted from a memory-write skill's rubric fill paths."},
+    {"version": "2.0.0", "note": "Set gates S1-S5 in every check: set, set_intents and required aggregation; check.dimensions renamed check.grades. contract.json replaces the prose contract without a behavior change."}
+  ]
+}

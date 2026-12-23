@@ -1,0 +1,17 @@
+{
+  "case": "new rubric candidate, no active rubric in its domain",
+  "request": {
+    "criteria": "Commit subjects must stay under 50 characters. Over 72 is unacceptable because the log view cuts them off.",
+    "intents": ["Keep git history easy to scan during review."],
+    "context_refs": ["Reviewers read history in a one-line log view that cuts subjects at 72 characters."],
+    "set": [],
+    "aggregation": "reported separately"
+  },
+  "provenance": {
+    "criteria": "Procedure step 2: the candidate's reusable part of human_feedback",
+    "intents": "Procedure step 3: Intent rule, from Request intents or inferred from the feedback",
+    "context_refs": "Procedure step 4: Situation rule, here the claim in the feedback",
+    "set": "active rubrics in the same domain folder, read from rubrics/index.json; none exist",
+    "aggregation": "constant in write-fill-paths.md, Rubric branch"
+  }
+}

@@ -176,6 +176,55 @@ class CheckContractsTest(unittest.TestCase):
         self.ws.skill("standup", "---\nname: standup\ndescription: x\n---\n\nSave the notes with `$note-store`.\n")
         self.assertIn("undeclared-caller", codes(self.run_check(), "warn"))
 
+    def prose_only_callee(self) -> None:
+        folder = self.ws.skill("note-store")
+        (folder / "references").mkdir()
+        (folder / "references" / "call-contract.md").write_text("# Call Contract\n", encoding="utf-8")
+
+    STANDUP = "---\nname: standup\ndescription: x\n---\n\nSave the notes with `$note-store`.\n"
+
+    def test_requested_callee_without_contract_is_insufficient(self) -> None:
+        # no caller declares it, so only the --callee request itself can surface the gap
+        self.ws.skill("note-store")
+        findings = self.run_check(only_callee="note-store")
+        self.assertEqual(cc.verdict(findings), "insufficient_evidence")
+        self.assertEqual([f.skill for f in findings if f.code == "callee-no-contract"], ["note-store"])
+
+    def test_requested_callee_with_contract_passes(self) -> None:
+        self.ws.callee()
+        self.assertEqual(self.run_check(only_callee="note-store"), [])
+
+    def test_requested_unknown_callee_is_error(self) -> None:
+        self.ws.callee()
+        self.assertIn("callee-unknown", codes(self.run_check(only_callee="note-stor"), "error"))
+
+    def test_proposed_first_contract_is_not_reported_missing(self) -> None:
+        self.ws.skill("note-store")
+        path = self.ws.root / "proposed.json"
+        path.write_text(json.dumps(CONTRACT), encoding="utf-8")
+        self.assertNotIn("callee-no-contract", codes(self.run_check(proposed=path)))
+
+    def test_mention_of_prose_only_callee_warns(self) -> None:
+        self.prose_only_callee()
+        self.ws.skill("standup", self.STANDUP)
+        findings = self.run_check()
+        self.assertEqual([f.skill for f in findings if f.code == "prose-contract-only"], ["standup"])
+        self.assertEqual(cc.verdict(findings), "pass")
+
+    def test_mention_of_skill_without_any_contract_is_silent(self) -> None:
+        # a plain mention is not evidence of a call
+        self.ws.skill("note-store")
+        self.ws.skill("standup", self.STANDUP)
+        self.assertEqual(self.run_check(), [])
+
+    def test_invalid_contract_is_not_reported_as_prose_only(self) -> None:
+        self.prose_only_callee()
+        (self.ws.root / "note-store" / "contract.json").write_text("{}", encoding="utf-8")
+        self.ws.skill("standup", self.STANDUP)
+        findings = self.run_check()
+        self.assertIn("contract-invalid", codes(findings, "error"))
+        self.assertNotIn("prose-contract-only", codes(findings))
+
     def test_dual_writer_fails(self) -> None:
         self.ws.callee()
         other = dict(CONTRACT, skill="note-mirror", writes=[{"store": "notes", "location": "mirror/"}])

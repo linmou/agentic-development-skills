@@ -94,13 +94,13 @@ Steps:
 8. Return selected rubrics with one-line selection reason each.
 
 ## 3) Call boundary + write execution
-Write path authority: skill `persist-rubrics-context` only. Callers invoke via `references/call-contract.md` (Request / Response). Callers may re-spawn this skill and collect their own audit tokens; callers do not write learnt JSON themselves.
+Write path authority: skill `persist-rubrics-context` only. Callers invoke via `contract.json` (Request / Response). Callers may re-spawn this skill and collect their own audit tokens; callers do not write learnt JSON themselves.
 
 For each run:
 1. Accept Request (defaults apply for omitted optional fields).
 2. Propose candidates; apply `decision_mode` (interactive / predecided / propose_only).
 3. Execute decided `append | merge` writes in this protocol; `skip` / pending write nothing.
-4. After successful context or rubric writes, complete project-memory discovery below, then emit Response JSON per call-contract (project with `output_profile` / `include`).
+4. After successful context or rubric writes, complete project-memory discovery below, then emit Response JSON per `contract.json` (project with `output_profile` / `include`).
 5. `learning_log_row` in the Response is produced by this skill; durable multi-call session logs are the caller’s problem unless `learning_log_path` was set.
 
 ### Project-memory discovery (after a successful write)

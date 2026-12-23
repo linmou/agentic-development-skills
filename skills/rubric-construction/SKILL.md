@@ -19,7 +19,7 @@ scratch) still measures each goal once. Capability only: no persistence, no
 decisions about storage, no host lifecycle.
 
 ## Call interface
-**SoT:** `references/call-contract.md` (version **2**). Standalone chat → map into
+**SoT:** [contract.json](contract.json). Standalone chat → map into
 `criteria` + `aggregation` (+ `entry` when auditing, `set` for siblings). Always
 finish with a Response.
 
@@ -50,8 +50,8 @@ finish with a Response.
 
 ## Progressive Disclosure
 - `references/construction-principles.md` — P1–P7, how to build
-- `references/rubric-entry-template.md` — entry schema + worked examples
+- `references/rubric-entry-template.md` — entry schema, fill paths, worked examples
 - `references/rubric-quality-rubric.md` — how to judge a built entry
 - `references/rubric-set-gates.md` — S1–S5, how the entry fits its set
-- `references/call-contract.md` — Request/Response v2
+- `contract.json` — Request/Response, statuses, rules
 - `scripts/validate_rubric_entry.py` — mechanical shape check

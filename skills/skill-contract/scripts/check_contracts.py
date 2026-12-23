@@ -476,6 +476,12 @@ def check(roots: list[Path], only_callee: str | None = None, proposed: Path | No
                 findings.append(Finding("warn", "status-added", target.name,
                                         f"new statuses {added}: every caller must handle them"))
 
+    if only_callee and only_callee not in skills:
+        findings.append(Finding("error", "callee-unknown", only_callee, "not found in the scanned roots"))
+    elif only_callee and only_callee not in contracts:
+        findings.append(Finding("insufficient", "callee-no-contract", only_callee,
+                                "has no valid contract.json; its callers cannot be checked"))
+
     # Declared callers
     declared: dict[str, set[str]] = {}
     for caller in skills.values():
@@ -532,6 +538,22 @@ def check(roots: list[Path], only_callee: str | None = None, proposed: Path | No
         if contract.get("high_stakes"):
             findings.append(Finding("info", "trace-tier-suggested", callee_name,
                                     "high_stakes contract: consider the optional trace check (references/trace-check.md)"))
+
+    # Callees whose only contract is prose: their undeclared callers are invisible to the checks above
+    for callee in skills.values():
+        if only_callee and callee.name != only_callee:
+            continue
+        if callee.name in contracts or (callee.path / "contract.json").is_file():
+            continue
+        if not (callee.path / "references" / "call-contract.md").is_file():
+            continue
+        for caller in skills.values():
+            if caller.name == callee.name or caller.name in declared.get(callee.name, set()):
+                continue
+            if mentions(caller.prose(), callee.name):
+                findings.append(Finding("warn", "prose-contract-only", caller.name,
+                                        f"mentions '{callee.name}', whose only contract is references/call-contract.md; "
+                                        "build its contract.json or confirm it is not a call"))
     return findings
 
 
