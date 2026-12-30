@@ -1,0 +1,81 @@
+{
+  "case": "iteration entry judging the main hypothesis and its rival",
+  "request": {
+    "log_path": "/work/research/evals/extraction/2026-12-30-long-input-errors/experiment_log.md",
+    "entry": {
+      "kind": "iteration",
+      "number": 2,
+      "timestamp": "2026-12-30T14:03:00-05:00",
+      "hypothesis_id": "H2",
+      "source_commit": "5d0c7ab",
+      "changed_files": [
+        {"path": "configs/position.yaml", "factor": "instruction copies"}
+      ],
+      "commands": [
+        {
+          "purpose": "Score the three conditions",
+          "status": "Executed",
+          "command": "python run_eval.py --config configs/position.yaml --repeats 5 --out runs/r02",
+          "timestamp": "2026-12-30T13:40:00-05:00",
+          "working_directory": "/work/research/evals/extraction/2026-12-30-long-input-errors",
+          "environment": ".env.experiment",
+          "exit_status": 0,
+          "output_path": "runs/r02/console.log"
+        }
+      ],
+      "results": [
+        {
+          "informs": "H2",
+          "run_status": "completed",
+          "input": "Caller's long-input split, 80 items",
+          "configuration": "configs/position.yaml",
+          "output": "runs/r02/predictions.jsonl",
+          "metric_definition": "Exact-match accuracy, mean of 5 repeats",
+          "metric_value": "before+after 0.74, before+before 0.62; repeat range 0.02",
+          "observation": "A copy after the document scored 12 points above a copy before it",
+          "interpretation": "validated: the predicted gap occurred and exceeds repeat variation",
+          "evidence_path": "runs/r02/summary.json",
+          "representative_pair": "runs/r02/predictions.jsonl, item 17"
+        },
+        {
+          "informs": "H3",
+          "run_status": "completed",
+          "input": "Caller's long-input split, 80 items",
+          "configuration": "configs/position.yaml",
+          "output": "runs/r02/predictions.jsonl",
+          "metric_definition": "Exact-match accuracy, mean of 5 repeats",
+          "metric_value": "before+before 0.62, before-only 0.61; repeat range 0.02",
+          "observation": "A second copy before the document changed accuracy by 1 point",
+          "interpretation": "falsified: its rejection observation occurred",
+          "evidence_path": "runs/r02/summary.json",
+          "representative_pair": "runs/r02/predictions.jsonl, item 17"
+        }
+      ],
+      "decision": "support",
+      "decision_reason": "Run r02: the 12-point gap exceeds the predicted 8 points and the 2-point repeat range",
+      "artifacts": {
+        "results_address": "runs/r02/",
+        "location": "/work/research/evals/extraction/2026-12-30-long-input-errors/runs/r02/",
+        "content_hash": "sha256:4be1f0c27d9a63e85b12f7a09c3d64e8517f2ab90d6c3e41f8a75b2c90de1346",
+        "generation_command": "python run_eval.py --config configs/position.yaml --repeats 5 --out runs/r02",
+        "run_id": "r02",
+        "file_count": 3,
+        "size_bytes": 1843200
+      }
+    }
+  },
+  "provenance": {
+    "log_path": "Setup step 2: experiment directory",
+    "entry.kind": "Loop step 6: an iteration entry after each run",
+    "entry.number": "Count of iterations in this experiment; the pilot was iteration 1",
+    "entry.timestamp": "Loop step 4: time the run finished",
+    "entry.hypothesis_id": "hypothesis_ids returned by the writer for the plan entry; the main hypothesis tested",
+    "entry.source_commit": "Loop step 3: the plan commit, which is the revision the run used",
+    "entry.changed_files": "Loop step 2: files and factors changed for this run",
+    "entry.commands": "Loop step 4: the command actually run, with directory, environment, exit status and output",
+    "entry.results": "Loop step 5: one record per hypothesis the run informs, with its verdict",
+    "entry.decision": "Loop step 5: writer decision mapped from the verdict",
+    "entry.decision_reason": "Loop step 5: evidence behind the verdict, citing the run ID",
+    "entry.artifacts": "Loop step 4: where the raw outputs were kept"
+  }
+}
