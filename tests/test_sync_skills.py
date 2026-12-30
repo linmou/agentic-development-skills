@@ -229,3 +229,21 @@ def test_git_hooks_activate_only_on_main_branch(tmp_path: Path) -> None:
     subprocess.run(["git", "-C", str(repo), "merge", "--no-ff", "feat/wip", "-m", "merge wip"], check=True, capture_output=True)
     assert (hub / "wip-skill").exists()
     assert (target / "wip-skill").exists()
+
+
+def test_hub_symlink_resolving_to_target_real_dir_is_not_conflict(tmp_path: Path) -> None:
+    src = tmp_path / "repo" / "skills"
+    hub = tmp_path / "hub"
+    target = tmp_path / "codex"
+
+    alpha = write_skill(src, "alpha")
+    local = write_skill(target, "local-skill")
+    hub.mkdir(parents=True)
+    (hub / "local-skill").symlink_to(local, target_is_directory=True)
+
+    res = run_syncer("--source", str(src), "--hub", str(hub), "--target", str(target))
+
+    assert res.returncode == 0, res.stderr
+    assert res.stderr == ""
+    assert (target / "alpha").resolve() == alpha.resolve()
+    assert local.is_dir() and not local.is_symlink()

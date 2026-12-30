@@ -114,6 +114,8 @@ def link_stage(
             conflicts.append(msg)
             continue
         if link_path.exists():
+            if link_path.resolve() == skill_dir.resolve():
+                continue
             msg = f"conflict at {link_path}"
             if not skip_conflicts:
                 raise ValueError(msg)
