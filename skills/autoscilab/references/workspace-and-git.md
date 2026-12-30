@@ -11,12 +11,12 @@ Intent: keep each experiment isolated, reproducible from Git, and free of genera
 
 ## Experiment directory
 
-Resolve `experiment_root` as `contract.json` states, then create a new `<date>-<topic>` child:
+Resolve `experiment_root` as `contract.json` states, then create a new `YYYY-MM-DD-<slug>` child:
 
 ```text
 <experiment_root>/
   knowledge.md            findings shared by all experiments under this root
-  <date>-<topic>/
+  YYYY-MM-DD-<slug>/
     experiment_log.md     written by experiment-log-writer
     ...                   scripts, configs, prompts, compact summaries
     runs/<run-id>/        raw outputs
@@ -24,6 +24,13 @@ Resolve `experiment_root` as `contract.json` states, then create a new `<date>-<
 ```
 
 Predictions are committed before each run, so `experiment_root` must be somewhere Git can version: in the worktree, or in another repository, whose branch then holds the experiment's commits. If it is ignored by Git or outside every repository, stop before writing and ask the user to choose another root or approve creating a repository there.
+
+## Naming
+
+Every experiment directory (`YYYY-MM-DD-<slug>`), branch (`exp/<slug>`, unless the repository uses another prefix), and log path must use a descriptive, lowercase hyphenated `<slug>` that states the intervention, factor, or phenomenon being tested, so a reader unfamiliar with the chat can tell what the experiment is about from the path or branch alone.
+
+- **Avoid** generic slugs: `2026-12-30-attempt`, `2026-12-30-test2`, `2026-12-30-exp1`, `exp/run`, `exp/study`.
+- **Use** self-explanatory slugs: `2026-12-30-diagnosis-guided-retry`, `2026-12-30-workflow-enforcement`, `exp/diagnosis-guided-retry`.
 
 ## Findings on other branches
 

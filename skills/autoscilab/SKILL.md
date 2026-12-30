@@ -36,7 +36,7 @@ Use model-based when inputs can be declared with ranges or levels, every output 
 ## Setup
 
 1. Establish the question, the evaluation signal, how to run one experiment, the budget (runs, time, cost, GPU use) and `experiment_root`. Take them from the request and the repository; ask once, together, for whatever essential fact remains. Missing caller-owned material is reported as `needs_input`, never made up.
-2. Prepare the worktree and experiment directory as described in [references/workspace-and-git.md](references/workspace-and-git.md).
+2. Prepare the worktree and experiment directory as described in [references/workspace-and-git.md](references/workspace-and-git.md), using a descriptive slug for the directory (`YYYY-MM-DD-<slug>`) and branch (`exp/<slug>`) that names what is being tested.
 3. Read `<experiment_root>/knowledge.md`, including versions on unmerged branches ("Findings on other branches" in the same reference). Findings whose scope covers this question are the starting point: build on them or test them, and cite their IDs. If there is no `knowledge.md`, read the repository's existing experiment logs, plans and notes, and seed the file with the findings that bear on this question, each citing its source and the data split it used.
 4. For noisy outcomes, such as LLM output or training runs, make the first pass of the loop a pilot that repeats the baseline. It needs only one hypothesis: "identical runs differ by less than the smallest difference that matters". Like every run, it is planned, committed, logged and counted against the budget. Skip it when recorded runs under the same conditions already show the variation, and cite them.
 
