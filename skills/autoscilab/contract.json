@@ -1,110 +1,82 @@
 {
   "contract_format": "skill-contract/1",
   "skill": "autoscilab",
-  "version": "2.0.0",
-  "capability": "Recover a governing mechanism from a queryable experimental system within a fixed experiment budget.",
+  "version": "3.0.0",
+  "capability": "Answer a research question through a hypothesis-testing experiment loop, with reproducible evidence, iteration commits and recorded findings.",
   "request": {
     "type": "object",
     "additionalProperties": false,
-    "required": [
-      "workdir",
-      "environment"
-    ],
+    "required": ["repository", "task", "experiment_root"],
     "properties": {
-      "workdir": {
-        "type": "string",
-        "minLength": 1,
-        "description": "Caller-selected directory for the workspace: environment.json, models/, observations, ledger and final_result.json."
-      },
-      "environment": {
-        "type": [
-          "object",
-          "string"
-        ],
-        "description": "The autoscilab-env/1 spec (references/environment-spec.md) as an object, or a path to an environment.json file. It defines inputs, observables, budget, oracle command and target output format."
-      },
-      "confidence_threshold": {
-        "type": "number",
-        "description": "Bootstrap confidence threshold tau for switching from disambiguate to refine mode; default 0.9."
-      },
-      "caller_tag": {
-        "type": "string",
-        "description": "Log-only opaque caller identifier echoed in the response."
-      }
+      "repository": {"type": "string", "minLength": 1, "description": "Absolute path to the existing repository; inspect it before choosing the execution worktree."},
+      "task": {"type": "string", "minLength": 1, "description": "Research question or improvement goal, evaluation signal, how to run one experiment, budget and execution constraints, and references to caller-owned material such as dataset, rubric and baseline."},
+      "experiment_root": {"type": "string", "minLength": 1, "description": "Caller-selected parent directory for experiment folders and knowledge.md, with no default. A relative path resolves against the selected execution worktree root; an absolute path retains its supplied location."},
+      "environment": {"type": ["object", "string"], "description": "Model-based experiments only: the autoscilab-env/1 spec (references/environment-spec.md) as an object, or a path to an environment.json file."},
+      "confidence_threshold": {"type": "number", "description": "Model-based experiments only: bootstrap confidence threshold tau for switching from disambiguate to refine mode; the engine uses 0.9 when omitted."},
+      "caller_tag": {"type": "string", "description": "Log-only opaque caller identifier echoed in the response."}
     }
   },
   "response": {
     "type": "object",
-    "required": [
-      "status",
-      "errors"
-    ],
+    "additionalProperties": false,
+    "required": ["status", "summary", "findings", "artifacts", "branch", "commits", "errors"],
     "properties": {
-      "status": {
-        "enum": [
-          "completed",
-          "needs_input",
-          "error"
-        ],
-        "description": "Outcome of the closed-loop discovery run."
-      },
-      "queries_used": {
-        "type": "integer",
-        "description": "Total oracle queries or manual measurements consumed."
-      },
-      "budget": {
-        "type": "integer",
-        "description": "Budget from the environment spec."
-      },
-      "final_mechanism": {
-        "description": "The recovered mechanism, written in the environment's target.output_format."
-      },
-      "result_path": {
-        "type": "string",
-        "description": "Path to <workdir>/final_result.json, which also holds the winning model's source, fitted parameters and the protocol audit."
-      },
-      "errors": {
+      "status": {"enum": ["completed", "needs_input", "incomplete", "error"], "description": "completed means the question was answered, the target reached or the budget spent, with records and commits complete, even if every hypothesis was falsified; needs_input means required facts or decisions are missing; incomplete means unfinished scope; error means a tool, configuration, validation or commit failure prevents completion."},
+      "summary": {"type": "string", "minLength": 1, "description": "What is now understood and what remains open, or an explanation of missing information, unfinished work or failure; domain acceptance remains the caller's decision."},
+      "findings": {
         "type": "array",
+        "description": "Findings this run appended to knowledge.md; empty when none.",
         "items": {
-          "type": "string"
-        },
-        "description": "Blocking problems on error, or what is missing on needs_input."
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "claim", "verdict", "scope", "evidence"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1, "description": "Finding ID in knowledge.md."},
+            "claim": {"type": "string", "minLength": 1},
+            "verdict": {"enum": ["validated", "falsified", "uncertain"]},
+            "scope": {"type": "string", "minLength": 1, "description": "Conditions in which the claim was tested."},
+            "evidence": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "Log entry and run IDs, or engine observation IDs."}
+          }
+        }
       },
-      "caller_tag": {
-        "type": "string",
-        "description": "Log-only echo of request.caller_tag."
-      }
+      "artifacts": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Actual artifact paths or durable locations, including the experiment directory, experiment log and knowledge.md when created."},
+      "branch": {"type": ["string", "null"], "description": "Actual experiment branch, or null before one exists."},
+      "commits": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Verified plan and iteration commit hashes in order; empty before any exists."},
+      "final_mechanism": {"description": "Model-based experiments only: the recovered mechanism, written in the environment's target.output_format, or null when none survived."},
+      "result_path": {"type": "string", "description": "Model-based experiments only: path to the engine's final_result.json, which also holds the winning model, fitted parameters and the protocol audit."},
+      "queries_used": {"type": "integer", "description": "Model-based experiments only: oracle queries, including failed ones, or manual measurements consumed."},
+      "errors": {"type": "array", "items": {"type": "string"}, "description": "Blocking problems on error, or what is missing on needs_input; empty otherwise."},
+      "caller_tag": {"type": "string", "description": "Log-only echo of request.caller_tag."}
     }
   },
   "status_field": "status",
-  "statuses": [
-    "completed",
-    "needs_input",
-    "error"
-  ],
+  "statuses": ["completed", "needs_input", "incomplete", "error"],
   "rules": [
-    "An environment that fails validate-env returns needs_input with the validation errors and writes nothing.",
-    "An environment without oracle.command and no way to obtain manual measurements returns needs_input before any workspace is created.",
-    "completed means final_result.json exists with audit.passed true; queries_used never exceeds budget.",
-    "queries_used, budget, final_mechanism and result_path are present when status is completed; final_mechanism and result_path are omitted on needs_input and error.",
-    "The system under study is accessed only through the environment spec and oracle responses; its implementation, task metadata and ground truth are never read.",
-    "caller_tag is log-only and never affects experiment selection or mechanism arbitration."
+    "This agent skill requires filesystem and Git tools plus the experiment's execution capabilities; model-based experiments also require Python 3.10+ with numpy and scipy.",
+    "The caller owns the experiment environment, such as dataset, rubric, baseline and metric; an essential missing item returns needs_input naming it, and is never invented.",
+    "The caller supplies experiment_root explicitly; direct invocations obtain it from the user, and missing or blank placement input returns needs_input before experiment writes or execution.",
+    "Resolve relative experiment_root paths against the chosen execution worktree, not the initial checkout or process working directory; retain absolute paths and make the resolved location explicit before writes.",
+    "experiment_root is authoritative over placement suggestions embedded in task; a conflict with repository guidance or authorized scope returns needs_input rather than silently substituting a directory.",
+    "When task names an unfinished experiment directory to continue, resume it from its records and add only results not yet recorded; otherwise each call creates a fresh date-and-topic child beneath the resolved root, and if that child exists, choose an unused suffix without overwriting the existing run.",
+    "experiment_root must be versionable by Git, in the worktree or in another repository; a root that Git ignores or that lies outside every repository returns needs_input before any write, offering another root or a new repository there.",
+    "A root that cannot be created or written produces error with the affected location; do not fall back to another root.",
+    "Predictions are logged and committed before the run that tests them; an explanation formed after seeing results is post-hoc and stays uncertain until a new run tests it.",
+    "Every finding cites recorded evidence; knowledge.md is append-only, and later evidence adds a finding that supports, narrows or overturns an earlier one.",
+    "Delegate every experiment-log edit to experiment-log-writer; a missing or incompatible logging dependency blocks execution, and its unresolved needs_input and error results propagate to the corresponding response status.",
+    "Requests confer no authorization beyond the user's scope; caller-supplied domain procedures govern scientific interpretation and acceptance.",
+    "A supplied environment that fails validate-env, or that has neither oracle.command nor a way to obtain manual measurements, returns needs_input before any engine workspace is created.",
+    "In model-based experiments the system is accessed only through the environment spec and oracle responses; its implementation, task metadata and ground truth are never read, and queries never exceed the environment budget.",
+    "A model-based experiment is completed only when final_result.json exists with audit.passed true; final_mechanism, result_path and queries_used are then present, with final_mechanism null when the budget was spent and every hypothesis was falsified.",
+    "Construct responses from observed tool results, the experiment log and verified Git state; validate the response schema and the existence of listed artifacts before reporting completion; preserve and report available evidence on every status.",
+    "caller_tag is log-only and never affects experiment selection or verdicts."
   ],
   "writes": [
-    {
-      "store": "autoscilab-workdir",
-      "location": "request.workdir"
-    }
+    {"store": "autoscilab-experiments", "location": "request.experiment_root"}
   ],
-  "high_stakes": false,
+  "high_stakes": true,
   "changes": [
-    {
-      "version": "1.0.0",
-      "note": "Initial contract for closed-loop active scientific mechanism discovery."
-    },
-    {
-      "version": "2.0.0",
-      "note": "Request takes an autoscilab-env/1 environment instead of inline parameters and representation-specific fields; hypotheses are agent-written model modules; final_mechanism follows the environment's target.output_format."
-    }
+    {"version": "1.0.0", "note": "Initial contract for closed-loop active scientific mechanism discovery."},
+    {"version": "2.0.0", "note": "Request takes an autoscilab-env/1 environment instead of inline parameters and representation-specific fields; hypotheses are agent-written model modules; final_mechanism follows the environment's target.output_format."},
+    {"version": "3.0.0", "note": "Covers comparison and improvement experiments besides model-based ones; request takes repository, task and experiment_root, with environment optional and workdir removed; response adds findings, summary, artifacts, branch, commits and the incomplete status, and drops budget."}
   ]
 }

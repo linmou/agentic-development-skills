@@ -34,7 +34,7 @@ The skill talks to every experimental system through one interface: an `environm
 | `spec_version` | yes | Always `autoscilab-env/1`. |
 | `goal` | yes | The discovery question. |
 | `description` | no | Everything the learner may know about the system before experimenting. |
-| `budget` | yes | Positive integer: maximum oracle queries. |
+| `budget` | yes | Positive integer: maximum oracle queries, including failed ones. |
 | `inputs[]` | yes | Every settable knob. `kind`: `continuous` (default), `integer`, `categorical`. Numeric kinds need `bounds` `[lo, hi]`; `scale` `linear` (default) or `log` (needs `lo > 0`). Categorical needs `levels` (≥ 2). `role` (`control` default, or `intervention`), `baseline`, `unit` and `description` are context for the agent; the engine only checks them for shape. |
 | `observables[]` | yes | Every value one query returns. `positive`, `unit` and `description` are context for the agent. |
 | `oracle.command` | no | Shell command implementing the oracle protocol below. Omit it when measurements arrive by hand (lab assays); then `observe` records manual values instead. |
@@ -47,7 +47,7 @@ One query per process call:
 
 - stdin: `{"inputs": {"<name>": <value>, ...}}` with every declared input.
 - stdout: `{"observables": {"<name>": <finite number>, ...}}` with every declared observable.
-- Non-zero exit code means the query failed; the engine stops the batch and records nothing for it.
+- Non-zero exit code, a timeout or invalid output means the query failed. The engine stops the batch, logs the failure and counts the call against the budget, because the system may have been used.
 
 ## Writing an adapter
 

@@ -1,0 +1,23 @@
+{
+  "case": "correct a recorded fact without rewriting history",
+  "request": {
+    "log_path": "/work/research/evals/extraction/2026-12-30-long-input-errors/experiment_log.md",
+    "entry": {
+      "kind": "correction",
+      "timestamp": "2026-12-30T15:10:00-05:00",
+      "target": "Iteration 2",
+      "correction": "The split holds 78 scored items; 2 were empty and skipped",
+      "reason": "runs/r02/summary.json lists 2 skipped items that the entry omitted",
+      "iteration_commit": "9b1e4d2"
+    }
+  },
+  "provenance": {
+    "log_path": "Setup step 2: experiment directory",
+    "entry.kind": "Writing the log: later corrections go through the writer",
+    "entry.timestamp": "Time the correction is made",
+    "entry.target": "The log entry that holds the wrong fact",
+    "entry.correction": "The recorded evidence, read again",
+    "entry.reason": "The evidence that shows the entry was wrong",
+    "entry.iteration_commit": "references/workspace-and-git.md, Commits: hash of the iteration commit"
+  }
+}

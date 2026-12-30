@@ -1,0 +1,32 @@
+{
+  "case": "closing analysis with the answer and next direction",
+  "request": {
+    "log_path": "/work/research/evals/extraction/2026-12-30-long-input-errors/experiment_log.md",
+    "entry": {
+      "kind": "analysis",
+      "timestamp": "2026-12-30T16:20:00-05:00",
+      "observation": "A copy of the instruction after the document raised long-input accuracy from 0.61 to 0.74; a second copy before it gave 0.62 (run r02)",
+      "interpretation": "On this split and model the gain comes from position, not repetition; recorded as K-2026-12-30-long-input-errors-1. Why position matters is still open",
+      "directions": [
+        {
+          "question": "Does the gain grow with the distance between the first instruction and the end of the document?",
+          "motivating_evidence": "Run r02 separates position from repetition but used one length range",
+          "factor_to_change": "Document length, in three bands",
+          "factors_to_hold_constant": "Model, temperature, examples and instruction wording",
+          "evaluation": "Same accuracy metric, 5 repeats per band",
+          "priority": "High"
+        }
+      ],
+      "iteration_commit": "9b1e4d2"
+    }
+  },
+  "provenance": {
+    "log_path": "Setup step 2: experiment directory",
+    "entry.kind": "Finish step 2: an analysis entry with the answer",
+    "entry.timestamp": "Time the analysis is written",
+    "entry.observation": "Loop step 5: recorded results of completed iterations",
+    "entry.interpretation": "Loop step 6: the finding appended to knowledge.md",
+    "entry.directions": "Finish step 2: remaining open questions and next directions",
+    "entry.iteration_commit": "references/workspace-and-git.md, Commits: hash of an earlier iteration commit"
+  }
+}

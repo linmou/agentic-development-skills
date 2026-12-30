@@ -1,74 +1,123 @@
 ---
 name: autoscilab
 description: >
-  Closed-loop scientific mechanism discovery under a finite experiment budget: competing
-  hypotheses written as fit-able models, experiments placed where rivals disagree, and a
-  bootstrap confidence gate. Use when recovering a governing law, rate equation, causal
-  structure or other mechanism from a queryable experimental system (simulator, instrument
-  or lab assay), or when another skill needs adaptive experiment design to separate rival
-  mechanisms.
+  Run hypothesis-driven experiment loops that end in recorded knowledge: rival hypotheses,
+  predictions committed before each run, experiments chosen where the rivals disagree, verdicts
+  tied to evidence, and findings carried into later runs. Use when the user asks for automatic
+  or autonomous experiments, hypothesis testing, comparing conditions or ablations, improving a
+  prompt, model or method against a metric, or recovering a governing law, causal structure or
+  other mechanism from a simulator, instrument or assay.
+metadata:
+  requires: experiment-log-writer@^1.1.0
 ---
 
 # AutoSciLab
 
-Recover an unknown mechanism from an experimental system you can only query, within a fixed budget. Work like a **lab notebook**: every hypothesis is written down as an executable model, every experiment is chosen to embarrass at least one of them, and every result is ledgered before you interpret it.
+Intent: answer a research question by testing rival explanations against each other, and leave a record from which another person or agent can see what was learned, on what evidence, and what is still open.
 
-The split of work:
+## Who owns what
 
-- **The environment** is whatever is being studied. You meet it only through `environment.json` and oracle responses ([references/environment-spec.md](references/environment-spec.md)). Learn about the system exclusively through those two channels; simulator code, task metadata and answer keys stay unread even when they sit on the same disk.
-- **You** own the science: what to measure first, which mechanisms to write, how they are parameterized, which loss fits the noise, where to look next, and which mechanism wins.
-- **The engine** (`<skill-root>/scripts/autoscilab_engine.py`, [references/cli-reference.md](references/cli-reference.md)) owns bookkeeping and numerics: budget, ledger, oracle calls, parameter fitting, BIC, bootstrap gate, disagreement scoring and the protocol audit. It holds no model of any domain.
+- **Caller** (the user or a calling skill): the question, and the experiment environment it needs, such as dataset, rubric, baseline, metric, run command and budget.
+- **This skill**: hypotheses, experiment choice, runs, verdicts, the knowledge record, the worktree and commits.
+- **`$experiment-log-writer`**: every edit to `experiment_log.md`.
+
+## Kinds of experiment
+
+All kinds run the same loop. The kind sets how a hypothesis is written and how a result is judged.
+
+| Kind | Question | A hypothesis is | Judged by |
+| --- | --- | --- | --- |
+| **Comparison** | Does X cause or change Y? | A cause plus the difference it predicts between conditions | The caller's metric across conditions |
+| **Improvement** | How do we reach a better score? | A cause of the current failures plus the gain expected from fixing it | The caller's metric against the best version so far |
+| **Model-based** | What law or structure governs the system? | An executable model with free parameters | The bundled engine |
+
+Use model-based when inputs can be declared with ranges or levels, every output is a number, and the answer is a formula or structure. Then read [references/model-based.md](references/model-based.md), which says how the engine carries out steps 1, 2, 4 and 5. One question may move between kinds; record the move and its reason in the log.
 
 ## Setup
 
-1. Get the environment spec. If the system already provides an `autoscilab-env/1` spec, use it. Otherwise write an adapter from the system's public interface, following "Writing an adapter" in [references/environment-spec.md](references/environment-spec.md), and keep it outside the skill folder.
-2. Run `validate-env`, then `init --workdir <dir>`.
-3. Read [references/model-modules.md](references/model-modules.md) before writing the first hypothesis.
+1. Establish the question, the evaluation signal, how to run one experiment, the budget (runs, time, cost, GPU use) and `experiment_root`. Take them from the request and the repository; ask once, together, for whatever essential fact remains. Missing caller-owned material is reported as `needs_input`, never made up.
+2. Prepare the worktree and experiment directory as described in [references/workspace-and-git.md](references/workspace-and-git.md).
+3. Read `<experiment_root>/knowledge.md`, including versions on unmerged branches ("Findings on other branches" in the same reference). Findings whose scope covers this question are the starting point: build on them or test them, and cite their IDs. If there is no `knowledge.md`, read the repository's existing experiment logs, plans and notes, and seed the file with the findings that bear on this question, each citing its source and the data split it used.
+4. For noisy outcomes, such as LLM output or training runs, make the first pass of the loop a pilot that repeats the baseline. It needs only one hypothesis: "identical runs differ by less than the smallest difference that matters". Like every run, it is planned, committed, logged and counted against the budget. Skip it when recorded runs under the same conditions already show the variation, and cite them.
 
-**Done when:** `<workdir>/state.json` exists, `validate-env` reports `valid: true`, and you can state the target's `output_format` in one sentence.
+**Done when:** the experiment directory exists and you can state the question, the metric, the budget and the smallest difference that would matter.
 
-## Discovery loop
+## Loop
 
-Run steps 1–6 once, repeating steps 2–5 for 4–6 rounds of roughly 15–25 % of the budget each, until the budget is spent or one mechanism has survived discriminating experiments with `confidence ≥ τ`.
+Repeat until the question is answered, the target is reached, or the budget is spent.
 
-### 1. Explore
+### 1. Hypothesize
 
-Spend about 15–30 % of the budget on an initial design you justify from the environment description: a baseline point plus variation of each input across its declared range, enough that every input's effect on every observable has at least one contrast (`status` lists one-factor contrasts).
+Write at least two rival hypotheses that would explain the same outcome in different ways. "The difference is noise" is a valid rival. For each, state the cause, the prediction, and the observation that would reject it. Ground them in the evidence so far: for improvement, read the actual failures before naming a cause.
 
-**Done when:** every input appears in at least one contrast in `status`, or the inputs you skipped are listed in `untested_inputs` with the reason in `notes`.
+### 2. Design
 
-### 2. Hypothesize (`GenHyp`)
+Choose the cheapest run for which the rivals predict different results. Change one factor, or use a design that separates several, and set the repeats from the noise seen in the pilot. If every rival predicts the same result, redesign.
 
-Write at least three structurally distinct mechanisms as model modules in `<workdir>/models/`, each consistent with the data so far and none already recorded as falsified (unless new inputs became active). Distinct means different `STRUCTURE`, not different parameter values.
+Fix these before the run:
 
-When structural uncertainty is high and subagents are available, sample proposals in batches of K = 5 from independent proposers (up to K_max = 20) and run `cluster` after each batch until entropy stabilizes (`converged: true`); keep one model per surviving cluster.
+- **Unit of analysis:** the independent case, such as an episode, task or block. Repeats and judges of one case are averaged into that case, and related cases, such as several episodes of one task, are kept together. More repeats never stand in for more cases.
+- **Contrast:** run every condition on the same cases and compare them case by case, with an interval over cases.
+- **Size and rule:** the number of cases needed to detect the smallest difference that matters, and the result that will count as support, rejection or neither. With too few cases, plan a descriptive result and expect `uncertain`.
+- **Check of the change:** a measure showing that the condition really took effect, separate from the outcome.
 
-**Done when:** at least three model files with distinct `STRUCTURE` exist for this round and each one's form is justified in a sentence you can put in `memory` notes.
+### 3. Record the plan
 
-### 3. Fit and gate (`RefineHyp` + `ConfGate`)
+Call `$experiment-log-writer` with a `plan` entry holding the hypotheses as `preregistered`, the design and the planned commands. Commit it before running, so git shows that the predictions came first.
 
-Run `fit` on the current hypotheses with the loss and noise floor your noise assumptions call for (see "Choosing fit settings" in [references/model-modules.md](references/model-modules.md)). Read `bic`, `per_observable_loss`, `params_at_bounds` and `conf_boot`. A parameter pinned at a bound means the form or the bounds are wrong; fix the model and refit rather than accept it.
+### 4. Run
 
-**Done when:** every current hypothesis has a fit with no unexplained `params_at_bounds`, and the gate has set `acquisition_mode`.
+Run the smallest version that exercises the whole path, then the full experiment. Keep raw outputs with their inputs and configuration under `runs/<run-id>/`. Keep shell commands simple and put real logic in tested code. A failed run is evidence: record it, and change a configuration only as a new, logged run.
 
-### 4. Experiment (`Acquire`)
+### 5. Judge
 
-Propose 1–4 search regions where your hypotheses predict qualitatively different behaviour (extremes, corners, interactions, regimes where one mechanism saturates and another does not), run `acquire`, then `observe` the selected points. In `refine` mode, regions should target where the leading mechanism's parameters are least constrained.
+First confirm that the change took effect; if it did not, the run says nothing about the hypothesis. Then apply the committed rule and give every hypothesis tested one verdict, citing run IDs:
 
-**Done when:** the selected batch is observed and you have read `prediction_checks`: which hypotheses predicted the new points and which missed.
+| Verdict | Meaning | Writer `decision` |
+| --- | --- | --- |
+| `validated` | Its prediction held where a rival's failed, and the interval over cases excludes no difference | `support` |
+| `falsified` | Its rejection observation occurred | `reject` |
+| `uncertain` | The evidence does not separate it from a rival | `inconclusive` |
 
-### 5. Update the scoreboard (`UpdateMemory`)
+An explanation that first appears after seeing the results is `post-hoc` and stays `uncertain` until a new run tests it.
 
-Run `memory`: move hypotheses whose pre-registered predictions failed into `falsified_hypotheses` with the observation that refuted them; keep survivors as `validated_hypotheses` (stable, `conf_boot` high) or `uncertain_hypotheses` (fit well but unstable); update input classifications; note every modelling assumption you changed and why.
+### 6. Learn
 
-**Done when:** every hypothesis fitted this round appears in exactly one scoreboard list with evidence citing observation ids.
+1. Call the writer with an `iteration` entry, including failed and partial runs. Its `hypothesis_id` is the main hypothesis tested; add one `results` record for each rival the run informs.
+2. When understanding changed, append a finding to `knowledge.md` as described below.
+3. Run the relevant validation commands and commit the iteration.
+4. Choose the next step from what is now most uncertain.
 
-### 6. Finalize
+**Done when (each pass):** the writer returned `written`, every hypothesis tested has a verdict with run IDs, and the iteration is committed.
 
-When the budget is spent (or the stopping condition holds), refit the surviving candidates together once more, choose by survival of discriminating experiments, bootstrap stability and BIC, translate the winner into `target.output_format`, and run `finalize`.
+## Knowledge record
 
-**Done when:** `final_result.json` has `status: "completed"` and `audit.passed: true`. If the audit fails, the failed checks name the missing loop step; run that step (within the remaining budget) and finalize again.
+`<experiment_root>/knowledge.md` is what later runs read first. Create it from [assets/knowledge-template.md](assets/knowledge-template.md).
 
-## Invocation contract
+- Add a finding when a hypothesis is validated or falsified, or when an unresolved result would change what someone does next. Run-by-run detail stays in the log.
+- State the claim as understanding ("long inputs fail because the instruction is truncated"), with the scope in which it was tested. Claim a cause only when the design separated it from the alternatives; otherwise claim the observed effect and list the cause as an open question.
+- Existing findings stay as written. New evidence gets a new finding that names the one it `supports`, `narrows` or `overturns`.
+- A finding cites the log entries and run IDs behind it. Without them it is an open question.
 
-Direct user requests run the workflow above. Another skill invokes `autoscilab` through [contract.json](contract.json) (`skill-contract/1`).
+## Writing the log
+
+Read `references/call-contract.md` (version 1.1) in the `experiment-log-writer` skill before the first call, and pass the experiment directory's `experiment_log.md` as `log_path` every time. Examples are in [references/calls/experiment-log-writer/](references/calls/experiment-log-writer/).
+
+Act on the returned `status`:
+
+- `written`: after a `plan`, keep `hypothesis_ids` for later `iteration` entries.
+- `needs_input`: nothing was written. Get the facts in `missing` from the run, the user or recorded evidence, and call again before committing.
+- `error`: nothing was written. Report `errors` and stop.
+
+Fix a mistake in an earlier entry with a `correction` entry.
+
+## Resuming
+
+After an interruption, read `experiment_log.md`, `knowledge.md` and the git log. A plan without an iteration entry is the open work; check `runs/` for its outputs before running it again. Results still waiting for judges or measurements stay open until they arrive.
+
+## Finish
+
+1. Check that every planned hypothesis has a verdict and that every finding's evidence can be opened.
+2. Add an `analysis` entry with the answer, the remaining open questions and the next directions, and commit it.
+3. Check that every artifact you will list exists and that the Response fits [contract.json](contract.json).
+4. Return the Response, and name the branch that must be merged for the findings to reach `main`. Lead with what is now understood, then the evidence, the limits and the open questions. If a version was selected on the same data used to score it, say that its score is optimistic.

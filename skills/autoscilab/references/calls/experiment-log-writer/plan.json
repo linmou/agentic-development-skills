@@ -1,0 +1,55 @@
+{
+  "case": "plan entry with rival hypotheses, committed before the run",
+  "request": {
+    "log_path": "/work/research/evals/extraction/2026-12-30-long-input-errors/experiment_log.md",
+    "entry": {
+      "kind": "plan",
+      "question": "On long inputs, does an instruction after the document help because of its position or because it is repeated?",
+      "answer_criterion": "One explanation predicts the accuracy of all three conditions and its rival does not",
+      "hypotheses": [
+        {
+          "prediction": "Position matters: only a copy placed after the document raises accuracy",
+          "expected_observation": "before+after beats before+before by at least 8 points",
+          "rejection_observation": "before+after and before+before differ by less than 3 points",
+          "status": "preregistered"
+        },
+        {
+          "prediction": "Repetition matters: a second copy raises accuracy wherever it is placed",
+          "expected_observation": "before+before beats before-only by at least 8 points",
+          "rejection_observation": "before+before and before-only differ by less than 3 points",
+          "status": "preregistered"
+        }
+      ],
+      "design": {
+        "independent_factor": "Instruction copies: before-only, before+before, before+after",
+        "controls": "Same model, temperature, examples and inputs; the two-copy conditions have equal length",
+        "inputs": "Caller's long-input split, 80 items",
+        "evaluation_method": "Caller's exact-match accuracy, 5 repeats per condition",
+        "stopping_rule": "Stop after 5 repeats per condition",
+        "known_confounders": "One model and one prompt wording"
+      },
+      "commands": [
+        {
+          "purpose": "Score the three conditions",
+          "status": "Planned",
+          "command": "python run_eval.py --config configs/position.yaml --repeats 5 --out runs/r02"
+        }
+      ],
+      "repository": "git@github.com:example/research.git",
+      "working_directory": "/work/research/evals/extraction/2026-12-30-long-input-errors",
+      "source_commit": "3f2a9c1"
+    }
+  },
+  "provenance": {
+    "log_path": "Setup step 2: experiment directory resolved from the caller's experiment_root=evals/extraction",
+    "entry.kind": "Loop step 3: a plan entry before the run",
+    "entry.question": "Loop step 6 of the previous pass: what was then most uncertain about the caller's question",
+    "entry.answer_criterion": "Setup, Done when: the metric and the smallest difference that matters",
+    "entry.hypotheses": "Loop step 1: rival hypotheses with predictions and rejecting observations",
+    "entry.design": "Loop step 2: the run for which the rivals predict different results; repeats set from the pilot in Setup step 4",
+    "entry.commands": "Loop step 3: the planned command",
+    "entry.repository": "Setup step 2: the inspected repository",
+    "entry.working_directory": "Setup step 2: the experiment directory",
+    "entry.source_commit": "Setup step 2: HEAD of the chosen worktree"
+  }
+}

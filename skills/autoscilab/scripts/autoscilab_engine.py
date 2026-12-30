@@ -252,8 +252,16 @@ class Workspace:
         self.models_dir = self.dir / "models"
 
     def require(self) -> None:
-        if not self.state_path.exists():
-            raise EngineError(f"{self.dir} is not initialized; run init first")
+        if self.state_path.exists():
+            if any(e["event"] == "memory" and "update" not in e for e in _history(self.dir)):
+                raise EngineError(f"{self.dir} was made before v3.0.0; read it with the v2 engine (cli-reference.md)")
+            return
+        if self.has_records():
+            raise EngineError(f"{self.dir} holds an experiment but state.json is missing; restore it from Git")
+        raise EngineError(f"{self.dir} is not initialized; run init first")
+
+    def has_records(self) -> bool:
+        return any((self.dir / name).exists() for name in ("state.json", "observations.json", "history.jsonl"))
 
     @property
     def env(self) -> dict[str, Any]:
@@ -296,19 +304,15 @@ def cmd_init(args: argparse.Namespace) -> dict[str, Any]:
     errors = validate_environment(spec)
     if errors:
         raise EngineError("invalid environment spec", errors=errors)
-    if ws.state_path.exists() and not args.force:
-        raise EngineError(f"{ws.dir} is already initialized (pass --force to start over)")
+    if ws.has_records() and not args.force:
+        raise EngineError(f"{ws.dir} already holds an experiment (--force discards its observations and history)")
     ws.dir.mkdir(parents=True, exist_ok=True)
     ws.models_dir.mkdir(exist_ok=True)
     env = _normalize_environment(spec)
     threshold = float(args.confidence_threshold)
     _save(ws.env_path, env)
     _save(ws.obs_path, [])
-    _save(ws.memory_path, {
-        "validated_hypotheses": [], "falsified_hypotheses": [], "uncertain_hypotheses": [],
-        "active_inputs": [], "inactive_inputs": [], "untested_inputs": [i["name"] for i in env["inputs"]],
-        "notes": [],
-    })
+    _save(ws.memory_path, _memory_from_history(env, []))
     ws.save_state({
         "budget": env["budget"],
         "queries_used": 0,
@@ -417,6 +421,11 @@ def cmd_observe(args: argparse.Namespace) -> dict[str, Any]:
         _append_history(ws.dir, {"event": "observe", "round": round_no, "source": new_records[0]["source"],
                                  "observation_ids": [r["id"] for r in new_records],
                                  "record_hashes": [_record_hash(r) for r in new_records]})
+    if failure:
+        state["queries_used"] += 1
+        ws.save_state(state)
+        _append_history(ws.dir, {"event": "oracle_failure", "inputs": points[failure["failed_experiment_index"]],
+                                 "error": failure["error"]})
     result = {
         "status": "ok" if failure is None else "partial",
         "recorded": new_records,
@@ -466,7 +475,8 @@ def cmd_status(args: argparse.Namespace) -> dict[str, Any]:
         "confidence_threshold": state["confidence_threshold"],
         "fit_settings": state["fit_settings"],
         "latest_fit_ranking": ranking,
-        "memory": _load(ws.memory_path, {}),
+        "memory": _load(ws.memory_path),
+        "verdict_history": _verdict_history(_history(ws.dir)),
         "models_on_disk": sorted(p.stem for p in ws.models_dir.glob("*.py")),
         "one_factor_contrasts": one_factor_contrasts(observations, env["inputs"], _observable_names(env)),
         "data_table": _format_table(env, observations, args.max_rows),
@@ -665,8 +675,48 @@ def cmd_acquire(args: argparse.Namespace) -> dict[str, Any]:
             "next": "run observe on the selected inputs; observe reports predicted vs observed per hypothesis"}
 
 
-MEMORY_KEYS = ("validated_hypotheses", "falsified_hypotheses", "uncertain_hypotheses",
-               "active_inputs", "inactive_inputs", "untested_inputs", "notes")
+VERDICT_KEYS = ("validated_hypotheses", "falsified_hypotheses", "uncertain_hypotheses")
+MEMORY_KEYS = (*VERDICT_KEYS, "active_inputs", "inactive_inputs", "untested_inputs", "notes")
+
+
+def _verdict_errors(key: str, items: list[Any], known_ids: set[int]) -> list[str]:
+    errors = []
+    for i, item in enumerate(items):
+        where = f"{key}[{i}]"
+        if not isinstance(item, dict):
+            errors.append(f"{where} must be an object with hypothesis, evidence and observation_ids")
+            continue
+        for field in ("hypothesis", "evidence"):
+            if not isinstance(item.get(field), str) or not item[field].strip():
+                errors.append(f"{where}.{field} must be a non-empty string")
+        ids = item.get("observation_ids")
+        if not isinstance(ids, list) or not ids:
+            errors.append(f"{where}.observation_ids must be a non-empty list")
+            continue
+        unknown = [o for o in ids if type(o) is not int or o not in known_ids]
+        if unknown:
+            errors.append(f"{where}.observation_ids names observations that do not exist: {unknown}")
+    return errors
+
+
+def _verdicts(memory: dict[str, Any]) -> dict[str, str]:
+    """Hypothesis id -> verdict (validated, falsified or uncertain)."""
+    return {item["hypothesis"]: key.removesuffix("_hypotheses") for key in VERDICT_KEYS for item in memory[key]}
+
+
+def _memory_from_history(env: dict[str, Any], history: list[dict[str, Any]]) -> dict[str, Any]:
+    """The ledger is the source of truth; memory.json is a snapshot of this replay."""
+    memory: dict[str, Any] = {k: [] for k in MEMORY_KEYS}
+    memory["untested_inputs"] = [i["name"] for i in env["inputs"]]
+    for event in history:
+        if event["event"] == "memory":
+            memory.update(event["update"])
+    return memory
+
+
+def _verdict_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{"at_observation": e["at_observation"], **change}
+            for e in history if e["event"] == "memory" for change in e["verdict_changes"]]
 
 
 def cmd_memory(args: argparse.Namespace) -> dict[str, Any]:
@@ -681,14 +731,29 @@ def cmd_memory(args: argparse.Namespace) -> dict[str, Any]:
     for k, v in update.items():
         if not isinstance(v, list):
             raise EngineError(f"memory field {k!r} must be a list")
-    memory = _load(ws.memory_path, {})
+    observations = ws.observations
+    known_ids = {o["id"] for o in observations}
+    errors = [e for k in VERDICT_KEYS for e in _verdict_errors(k, update.get(k, []), known_ids)]
+    if errors:
+        raise EngineError("invalid verdicts; memory is unchanged", errors=errors)
+
+    memory = _memory_from_history(ws.env, _history(ws.dir))
+    before = _verdicts(memory)
     memory.update(update)
+    listed = [item["hypothesis"] for k in VERDICT_KEYS for item in memory[k]]
+    repeated = sorted({h for h in listed if listed.count(h) > 1})
+    if repeated:
+        raise EngineError("a hypothesis may hold only one verdict; memory is unchanged", repeated=repeated)
+    after = _verdicts(memory)
+    changes = [{"hypothesis": h, "from": before.get(h), "to": after.get(h)}
+               for h in sorted(before.keys() | after.keys()) if before.get(h) != after.get(h)]
+    _append_history(ws.dir, {"event": "memory", "at_observation": len(observations),
+                             "update": update, "verdict_changes": changes})
     _save(ws.memory_path, memory)
-    _append_history(ws.dir, {"event": "memory", "keys": sorted(update)})
-    return {"status": "ok", "memory": memory}
+    return {"status": "ok", "memory": memory, "verdict_changes": changes}
 
 
-def compute_audit(ws: Workspace, final_model: str | None = None) -> dict[str, Any]:
+def compute_audit(ws: Workspace, final_model: str | None = None, no_survivor: bool = False) -> dict[str, Any]:
     """Protocol checks over the ledger. These test the discovery process, not the answer."""
     state, observations, history = ws.state, ws.observations, _history(ws.dir)
     checks: list[dict[str, Any]] = []
@@ -698,8 +763,11 @@ def compute_audit(ws: Workspace, final_model: str | None = None) -> dict[str, An
 
     n_oracle = sum(1 for o in observations if o["source"] == "oracle")
     n_manual = len(observations) - n_oracle
-    add("budget_respected", state["queries_used"] <= state["budget"] and len(observations) == state["queries_used"],
-        f"{state['queries_used']} used of {state['budget']}; {len(observations)} recorded ({n_oracle} oracle, {n_manual} manual)")
+    n_failed = sum(1 for e in history if e["event"] == "oracle_failure")
+    add("budget_respected",
+        state["queries_used"] <= state["budget"] and len(observations) + n_failed == state["queries_used"],
+        f"{state['queries_used']} used of {state['budget']}; {len(observations)} recorded "
+        f"({n_oracle} oracle, {n_manual} manual), {n_failed} failed")
 
     logged = [h for e in history if e["event"] == "observe" for h in e["record_hashes"]]
     actual = [_record_hash(o) for o in observations]
@@ -725,52 +793,75 @@ def compute_audit(ws: Workspace, final_model: str | None = None) -> dict[str, An
     add("hypothesis_conditioned_experiments", acquire_then_observe,
         "at least one observe followed an acquire" if acquire_then_observe else "no observe followed an acquire")
 
-    n_mem = sum(1 for e in history if e["event"] == "memory")
-    add("memory_updated", n_mem >= 1, f"{n_mem} memory updates")
+    memory = _memory_from_history(ws.env, history)
+    in_step = _load(ws.memory_path) == memory
+    add("memory_matches_ledger", in_step, "memory.json matches the logged updates" if in_step
+        else "memory.json differs from the logged updates; resend the last memory update")
+    verdicts = _verdicts(memory)
+    fitted_ids = {m for e in fit_events for m in e["models"]}
+    unjudged = sorted(fitted_ids - verdicts.keys())
+    add("fitted_hypotheses_have_verdicts", bool(fitted_ids) and not unjudged,
+        f"no verdict for {unjudged}" if unjudged else f"{len(fitted_ids)} fitted hypotheses, all with a verdict")
 
     if final_model is not None:
+        verdict = verdicts.get(final_model)
+        add("final_model_survived", verdict in ("validated", "uncertain"), f"model {final_model!r} verdict: {verdict}")
         fitted = any(final_model in e["models"] for e in fit_events)
         add("final_model_was_fitted", fitted, f"model {final_model!r} {'appears' if fitted else 'never appears'} in a fit round")
 
+    if no_survivor:
+        surviving = sorted(h for h in fitted_ids if verdicts.get(h) != "falsified")
+        add("every_hypothesis_falsified", bool(fitted_ids) and not surviving,
+            f"not falsified: {surviving}" if surviving else f"{len(fitted_ids)} fitted hypotheses falsified")
+        remaining = state["budget"] - state["queries_used"]
+        add("budget_spent", remaining == 0, f"{remaining} queries left to test a new hypothesis")
+
     return {"passed": all(c["passed"] for c in checks), "checks": checks}
+
+
+def _refit_final_model(ws: Workspace, mid: str, args: argparse.Namespace) -> dict[str, Any]:
+    env, observations = ws.env, ws.observations
+    model = ws.load_models([mid])[mid]
+    settings = dict(ws.state["fit_settings"])
+    settings["scales"] = observable_scales(observations, _observable_names(env))
+    x = stack_inputs(observations, env["inputs"])
+    y = stack_observed(observations, _observable_names(env))
+    fits = _load(ws.fits_path, {})
+    warm = fits.get("hypotheses", {}).get(mid, {}).get("params")
+    fit = fit_model(model, x, y, settings, rng=np.random.default_rng(args.seed), restarts=args.restarts,
+                    warm_start=warm or None)
+    return {"id": mid, "structure": model["structure"], "predicts": model["predicts"], "params": fit["params"],
+            "loss": settings["loss"], "loss_value": fit["loss_value"], "bic": fit["bic"], "source": model["source"]}
 
 
 def cmd_finalize(args: argparse.Namespace) -> dict[str, Any]:
     ws = Workspace(args.workdir)
     ws.require()
-    env, state, observations = ws.env, ws.state, ws.observations
+    env, state = ws.env, ws.state
     sel = _json_arg(args.selection_json, args.selection_file, "--selection-json/--selection-file")
-    if not isinstance(sel, dict) or not isinstance(sel.get("model"), str):
-        raise EngineError("selection must include the chosen model id as 'model'")
-    if sel.get("mechanism") in (None, "", {}, []):
+    if not isinstance(sel, dict) or not (sel.get("model", "") is None or isinstance(sel.get("model"), str)):
+        raise EngineError("selection must include the chosen model id as 'model', or null when none survived")
+    mid = sel["model"]
+    if mid is None and sel.get("mechanism") is not None:
+        raise EngineError("selection must leave out 'mechanism' when no model survived")
+    if mid is not None and sel.get("mechanism") in (None, "", {}, []):
         raise EngineError("selection must include 'mechanism' written in the environment's target.output_format")
     if not isinstance(sel.get("rationale"), str) or not sel["rationale"].strip():
         raise EngineError("selection must include a non-empty 'rationale'")
     if not state.get("fit_settings"):
         raise EngineError("no fit settings recorded; run fit before finalize")
 
-    mid = sel["model"]
-    model = ws.load_models([mid])[mid]
-    settings = dict(state["fit_settings"])
-    settings["scales"] = observable_scales(observations, _observable_names(env))
-    x = stack_inputs(observations, env["inputs"])
-    y = stack_observed(observations, _observable_names(env))
-    fits = _load(ws.fits_path, {})
-    warm = fits.get("hypotheses", {}).get(mid, {}).get("params")
-    final_fit = fit_model(model, x, y, settings, rng=np.random.default_rng(args.seed), restarts=args.restarts,
-                          warm_start=warm or None)
-    audit = compute_audit(ws, final_model=mid)
+    final_model = None if mid is None else _refit_final_model(ws, mid, args)
+    audit = compute_audit(ws, final_model=mid, no_survivor=mid is None)
     result = {
         "status": "completed" if audit["passed"] else "error",
         "queries_used": state["queries_used"],
         "budget": state["budget"],
         "goal": env["goal"],
         "target": env["target"],
-        "final_mechanism": sel["mechanism"],
+        "final_mechanism": sel.get("mechanism"),
         "rationale": sel["rationale"],
-        "model": {"id": mid, "structure": model["structure"], "predicts": model["predicts"],
-                  "params": final_fit["params"], "loss": settings["loss"], "loss_value": final_fit["loss_value"],
-                  "bic": final_fit["bic"], "source": model["source"]},
+        "model": final_model,
         "audit": audit,
         "errors": [] if audit["passed"] else [f"audit check failed: {c['check']} ({c['detail']})"
                                               for c in audit["checks"] if not c["passed"]],
@@ -780,7 +871,7 @@ def cmd_finalize(args: argparse.Namespace) -> dict[str, Any]:
     _append_history(ws.dir, {"event": "finalize", "model": mid, "status": result["status"]})
     return {"status": result["status"], "result_path": str(ws.dir / "final_result.json"),
             "queries_used": result["queries_used"], "budget": result["budget"],
-            "model": {k: result["model"][k] for k in ("id", "structure", "params", "loss_value", "bic")},
+            "model": final_model and {k: final_model[k] for k in ("id", "structure", "params", "loss_value", "bic")},
             "audit": audit, "errors": result["errors"]}
 
 
@@ -903,6 +994,8 @@ def main(argv: list[str] | None = None) -> int:
         _emit({"status": "error", "error": f"invalid JSON argument: {exc}"})
         return 1
     _emit(payload)
+    if args.cmd == "observe" and payload["status"] != "ok":
+        return 1
     if args.cmd == "audit" and not payload["passed"]:
         return 1
     if args.cmd == "finalize" and payload["status"] != "completed":
